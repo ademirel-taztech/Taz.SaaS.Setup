@@ -1,0 +1,90 @@
+# Agent Service — Port 5010
+# Deps: llmgateway + conversation + toolregistry + prompt + knowledge + vault
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent
+  namespace: taz-prod
+  labels:
+    app: agent
+    tier: ai
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: agent
+  template:
+    metadata:
+      labels:
+        app: agent
+        tier: ai
+    spec:
+      imagePullSecrets:
+        - name: ghcr-registry
+      initContainers:
+        - name: wait-llmgateway
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://llmgateway.taz-prod.svc.cluster.local:5011/health >/dev/null 2>&1; do echo 'LLMGateway bekleniyor...'; sleep 5; done"]
+        - name: wait-conversation
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://conversation.taz-prod.svc.cluster.local:5015/health >/dev/null 2>&1; do echo 'Conversation bekleniyor...'; sleep 5; done"]
+        - name: wait-toolregistry
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://toolregistry.taz-prod.svc.cluster.local:5014/health >/dev/null 2>&1; do echo 'ToolRegistry bekleniyor...'; sleep 5; done"]
+        - name: wait-prompt
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://prompt.taz-prod.svc.cluster.local:5012/health >/dev/null 2>&1; do echo 'Prompt bekleniyor...'; sleep 5; done"]
+        - name: wait-knowledge
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://knowledge.taz-prod.svc.cluster.local:5013/health >/dev/null 2>&1; do echo 'Knowledge bekleniyor...'; sleep 5; done"]
+        - name: wait-vault
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://vault.taz-infra.svc.cluster.local:5001/health >/dev/null 2>&1; do sleep 5; done"]
+      containers:
+        - name: agent
+          image: ghcr.io/ademirel-taztech/ai.agent:latest
+          ports:
+            - containerPort: 5010
+          env:
+            - name: ASPNETCORE_URLS
+              value: "http://+:5010"
+            - name: VAULT_SERVICE_URL
+              value: "http://vault.taz-infra.svc.cluster.local:5001"
+          envFrom:
+            - configMapRef:
+                name: backend-config
+            - secretRef:
+                name: backend-secret
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5010
+            initialDelaySeconds: 60
+            periodSeconds: 15
+            failureThreshold: 5
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 5010
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent
+  namespace: taz-prod
+spec:
+  selector:
+    app: agent
+  ports:
+    - port: 5010
+      targetPort: 5010

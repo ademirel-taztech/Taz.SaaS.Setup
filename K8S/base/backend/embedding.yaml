@@ -1,0 +1,113 @@
+# Embedding Service — Port 5021 (cluster-içi inference; gateway route'u YOKTUR)
+# Deps: vault
+# NOT: Model dosyaları docker-compose.apps.yml'de ./models/embedding bind-mount ile gelir;
+# Dockerfile modelleri image'a gömmüyor. Bu node'da /opt/taz-saas/models/embedding
+# doldurulmuş olmalı (hostPath varsayımı — gerçek node yerleşimi farklıysa güncelle).
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: embedding
+  namespace: taz-prod
+  labels:
+    app: embedding
+    tier: ai
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: embedding
+  template:
+    metadata:
+      labels:
+        app: embedding
+        tier: ai
+    spec:
+      imagePullSecrets:
+        - name: ghcr-registry
+      initContainers:
+        - name: wait-vault
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://vault.taz-infra.svc.cluster.local:5001/health >/dev/null 2>&1; do sleep 5; done"]
+      containers:
+        - name: embedding
+          image: ghcr.io/ademirel-taztech/ai.embedding:latest
+          ports:
+            - containerPort: 5021
+          env:
+            - name: ASPNETCORE_URLS
+              value: "http://+:5021"
+            - name: VAULT_SERVICE_URL
+              value: "http://vault.taz-infra.svc.cluster.local:5001"
+            - name: OMP_NUM_THREADS
+              value: "2"
+            - name: DOTNET_PROCESSOR_COUNT
+              value: "2"
+            - name: Inference__ModelBasePath
+              value: "/models/embedding"
+            - name: Inference__ActiveModelVersion
+              value: "v2"
+            - name: Inference__MaxConcurrency
+              value: "2"
+            - name: Inference__QueueTimeoutMs
+              value: "5000"
+            - name: Inference__IntraOpThreads
+              value: "2"
+            - name: Inference__InterOpThreads
+              value: "1"
+            - name: Embedding__OutputDimensions
+              value: "1024"
+            - name: Embedding__MatryoshkaEnabled
+              value: "false"
+            - name: Embedding__Batching__MaxBatchSize
+              value: "16"
+            - name: Embedding__Batching__BatchWindowMs
+              value: "8"
+            - name: Embedding__Batching__ChannelCapacity
+              value: "512"
+          envFrom:
+            - configMapRef:
+                name: backend-config
+            - secretRef:
+                name: backend-secret
+          volumeMounts:
+            - name: models
+              mountPath: /models/embedding
+              readOnly: true
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5021
+            initialDelaySeconds: 45
+            periodSeconds: 15
+            failureThreshold: 5
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: 5021
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "2Gi"
+              cpu: "500m"
+            limits:
+              memory: "6Gi"
+              cpu: "2000m"
+      volumes:
+        - name: models
+          hostPath:
+            path: /opt/taz-saas/models/embedding
+            type: Directory
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: embedding
+  namespace: taz-prod
+spec:
+  selector:
+    app: embedding
+  ports:
+    - port: 5021
+      targetPort: 5021

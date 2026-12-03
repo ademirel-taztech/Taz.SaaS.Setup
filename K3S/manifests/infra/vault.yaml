@@ -1,0 +1,103 @@
+# =============================================================
+# Vault Service — Merkezi Config/Secret Yönetimi — taz-infra namespace
+# =============================================================
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vault
+  namespace: taz-infra
+  labels:
+    app: vault
+    tier: infra
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: vault
+  template:
+    metadata:
+      labels:
+        app: vault
+        tier: infra
+    spec:
+      imagePullSecrets:
+        - name: ghcr-registry
+      initContainers:
+        - name: wait-redis
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z redis.taz-infra.svc.cluster.local 6379; do echo 'Redis bekleniyor...'; sleep 3; done; echo 'Redis hazır.'"]
+      containers:
+        - name: vault
+          image: ghcr.io/ademirel-taztech/vault:latest
+          ports:
+            - containerPort: 5001
+          env:
+            - name: ASPNETCORE_URLS
+              value: "http://+:5001"
+            - name: ASPNETCORE_ENVIRONMENT
+              valueFrom:
+                configMapKeyRef:
+                  name: vault-config
+                  key: ASPNETCORE_ENVIRONMENT
+            - name: Vault__Environment
+              valueFrom:
+                configMapKeyRef:
+                  name: vault-config
+                  key: VAULT_DEFAULT_ENV
+          envFrom:
+            - configMapRef:
+                name: vault-config
+            - secretRef:
+                name: vault-secret
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5001
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 5001
+            initialDelaySeconds: 15
+            periodSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: vault-data
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: vault-data
+  namespace: taz-infra
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vault
+  namespace: taz-infra
+spec:
+  selector:
+    app: vault
+  ports:
+    - port: 5001
+      targetPort: 5001

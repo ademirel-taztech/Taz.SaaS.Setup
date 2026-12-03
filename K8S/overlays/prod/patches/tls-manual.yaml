@@ -1,0 +1,75 @@
+# =============================================================
+# TLS Patch — Manuel/Custom Sertifika
+# Kullanım: overlays/prod/kustomization.yaml'da bu dosyayı
+#           patches listesine ekle (tls-letsencrypt yerine).
+#
+# Önce sertifika secret'larını oluştur:
+#   kubectl create secret tls taz-tls-prod \
+#     --cert=path/to/tls.crt \
+#     --key=path/to/tls.key \
+#     -n taz-prod
+#
+#   kubectl create secret tls taz-tls-infra \
+#     --cert=path/to/tls.crt \
+#     --key=path/to/tls.key \
+#     -n taz-infra
+#
+# Wildcard sertifika varsa (*.taztech.tr) her iki namespace için
+# kullanılabilir.
+# =============================================================
+
+# ─── API Ingress → Manuel TLS ────────────────────────────────
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: api-ingress
+  namespace: taz-prod
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  tls:
+    - hosts:
+        - api.taztech.tr
+      secretName: taz-tls-prod
+
+# ─── Frontend Ingress → Manuel TLS ───────────────────────────
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: frontend-ingress
+  namespace: taz-prod
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  tls:
+    - hosts:
+        - taztech.tr
+        - www.taztech.tr
+        - app.taztech.tr
+        - admin.taztech.tr
+        - web.taztech.tr
+        - widget.taztech.tr
+      secretName: taz-tls-prod
+
+# ─── Internal Ingress → Manuel TLS ───────────────────────────
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: internal-ingress
+  namespace: taz-infra
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  tls:
+    - hosts:
+        - vault.taztech.tr
+        - logs.taztech.tr
+        - storage.taztech.tr
+        - mq.taztech.tr
+      secretName: taz-tls-infra

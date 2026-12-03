@@ -1,0 +1,151 @@
+# GuardRail Service — Port 5020 (cluster-içi inference; gateway'den /internal/guardrail/**
+# pass-through VARDIR, bkz. Gateway appsettings.json ai-guardrail-route/-cluster — ama bu
+# route X-Internal-ApiKey ile korunur, kullanıcı JWT'si geçmez)
+# Deps: vault, Postgres (ai_guardrail schema — TAA-041, run 2026-11-08-1510-guardrail-rearchitecture)
+# NOT (2026-11-08, OPS run 2026-11-08-1510-guardrail-rearchitecture): Dockerfile modelleri
+# image'a gömmüyor; iki ayrı host dizini bu node'da bind-mount için doldurulmuş olmalı
+# (hostPath varsayımı — gerçek node yerleşimi farklıysa güncelle):
+#   /opt/taz-saas/models/guardrail                 (Layer 1 injection + toxicity, ~845MB)
+#   /opt/taz-saas/models/embedding/guardrail-topic-v1 (Layer 1.5 topic-embedding, ~117MB)
+# Env vars below were REWRITTEN this run — the old flat Inference__ModelBasePath/
+# Inference__ActiveModelVersion (single v4 model) pair no longer exists in appsettings.json
+# (TAA-035, v4 retired) and would be silently ignored by the real config binder if left here;
+# replaced with the 3 new Inference:Layer1Injection/Layer1Toxicity/Layer1TopicEmbedding
+# sections DEV actually wired (Taz.AI.GuardRail.API/appsettings.json).
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: guardrail
+  namespace: taz-prod
+  labels:
+    app: guardrail
+    tier: ai
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: guardrail
+  template:
+    metadata:
+      labels:
+        app: guardrail
+        tier: ai
+    spec:
+      imagePullSecrets:
+        - name: ghcr-registry
+      initContainers:
+        - name: wait-vault
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://vault.taz-infra.svc.cluster.local:5001/health >/dev/null 2>&1; do sleep 5; done"]
+      containers:
+        - name: guardrail
+          image: ghcr.io/ademirel-taztech/ai.guardrail:latest
+          ports:
+            - containerPort: 5020
+          env:
+            - name: ASPNETCORE_URLS
+              value: "http://+:5020"
+            - name: VAULT_SERVICE_URL
+              value: "http://vault.taz-infra.svc.cluster.local:5001"
+            - name: OMP_NUM_THREADS
+              value: "2"
+            - name: DOTNET_PROCESSOR_COUNT
+              value: "2"
+            # --- Layer 1 (injection) ---
+            - name: Inference__Layer1Injection__ModelBasePath
+              value: "/models/guardrail/layer1-injection"
+            - name: Inference__Layer1Injection__ActiveModelVersion
+              value: "v1"
+            - name: Inference__Layer1Injection__MaxConcurrency
+              value: "4"
+            - name: Inference__Layer1Injection__QueueTimeoutMs
+              value: "5000"
+            - name: Inference__Layer1Injection__IntraOpThreads
+              value: "1"
+            - name: Inference__Layer1Injection__InterOpThreads
+              value: "1"
+            # --- Layer 1 (toxicity) ---
+            - name: Inference__Layer1Toxicity__ModelBasePath
+              value: "/models/guardrail/layer1-toxicity"
+            - name: Inference__Layer1Toxicity__ActiveModelVersion
+              value: "v1"
+            - name: Inference__Layer1Toxicity__MaxConcurrency
+              value: "4"
+            - name: Inference__Layer1Toxicity__QueueTimeoutMs
+              value: "5000"
+            - name: Inference__Layer1Toxicity__IntraOpThreads
+              value: "1"
+            - name: Inference__Layer1Toxicity__InterOpThreads
+              value: "1"
+            # --- Layer 1.5 (topic-drift embedding) ---
+            - name: Inference__Layer1TopicEmbedding__ModelBasePath
+              value: "/models/embedding/guardrail-topic-v1"
+            - name: Inference__Layer1TopicEmbedding__ActiveModelVersion
+              value: "v1"
+            - name: Inference__Layer1TopicEmbedding__MaxConcurrency
+              value: "4"
+            - name: Inference__Layer1TopicEmbedding__QueueTimeoutMs
+              value: "5000"
+            - name: Inference__Layer1TopicEmbedding__IntraOpThreads
+              value: "1"
+            - name: Inference__Layer1TopicEmbedding__InterOpThreads
+              value: "1"
+          envFrom:
+            - configMapRef:
+                name: backend-config
+            - secretRef:
+                name: backend-secret
+          # ConnectionStrings__DefaultConnection is NOT set here — it comes from the Vault
+          # bootstrap (Vault__ServiceUrl/Vault__InternalApiKey above), same as every other
+          # AI service with its own DbContext (Agent, Knowledge, ...). Confirm the
+          # ConnectionStrings:DefaultConnection secret exists in Vault for this environment
+          # before first deploy of this image — see OPS runbook §Config matrix.
+          volumeMounts:
+            - name: models
+              mountPath: /models/guardrail
+              readOnly: true
+            - name: embedding-models
+              mountPath: /models/embedding/guardrail-topic-v1
+              readOnly: true
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5020
+            initialDelaySeconds: 45
+            periodSeconds: 15
+            failureThreshold: 5
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: 5020
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "500m"
+            limits:
+              memory: "2Gi"
+              cpu: "2000m"
+      volumes:
+        - name: models
+          hostPath:
+            path: /opt/taz-saas/models/guardrail
+            type: Directory
+        - name: embedding-models
+          hostPath:
+            path: /opt/taz-saas/models/embedding/guardrail-topic-v1
+            type: Directory
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: guardrail
+  namespace: taz-prod
+spec:
+  selector:
+    app: guardrail
+  ports:
+    - port: 5020
+      targetPort: 5020

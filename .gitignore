@@ -2,3 +2,7 @@
 .env.*
 /.data/
 /models/
+!K8S/overlays/
+!K8S/overlays/**/
+!K8S/overlays/**/.env.config
+!K8S/overlays/**/.env.secrets.example

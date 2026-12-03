@@ -1,0 +1,82 @@
+# BCM Service (Billing/Communication/Marketing) — Port 5005
+# Deps: postgres + redis + vault
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bcm
+  namespace: taz-prod
+  labels:
+    app: bcm
+    tier: core
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bcm
+  template:
+    metadata:
+      labels:
+        app: bcm
+        tier: core
+    spec:
+      imagePullSecrets:
+        - name: ghcr-registry
+      initContainers:
+        - name: wait-postgres
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z postgres.taz-infra.svc.cluster.local 5432; do sleep 3; done"]
+        - name: wait-redis
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z redis.taz-infra.svc.cluster.local 6379; do sleep 3; done"]
+        - name: wait-vault
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://vault.taz-infra.svc.cluster.local:5001/health >/dev/null 2>&1; do echo 'Vault bekleniyor...'; sleep 5; done"]
+      containers:
+        - name: bcm
+          image: ghcr.io/ademirel-taztech/bcm:latest
+          ports:
+            - containerPort: 5005
+          env:
+            - name: ASPNETCORE_URLS
+              value: "http://+:5005"
+            - name: VAULT_SERVICE_URL
+              value: "http://vault.taz-infra.svc.cluster.local:5001"
+            - name: SERVICE_NAME
+              value: "Bcm"
+          envFrom:
+            - configMapRef:
+                name: backend-config
+            - secretRef:
+                name: backend-secret
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5005
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 5005
+            initialDelaySeconds: 15
+            periodSeconds: 5
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bcm
+  namespace: taz-prod
+spec:
+  selector:
+    app: bcm
+  ports:
+    - port: 5005
+      targetPort: 5005

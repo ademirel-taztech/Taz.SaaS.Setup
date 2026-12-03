@@ -1,0 +1,13 @@
+# Secret dosyaları git'e gitmesin
+overlays/**/.env.secrets
+overlays/**/.env
+config/*.env
+overlays/**/infra.secrets.env
+overlays/**/vault.secrets.env
+overlays/**/backend.secrets.env
+
+# Kustomize edit tarafından oluşturulan geçici dosyalar
+*.bak
+
+# OS
+.DS_Store
