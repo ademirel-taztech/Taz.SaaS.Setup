@@ -1,0 +1,139 @@
+# Connector API — Port 5017
+# Deps: agent + vault
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: connector
+  namespace: taz-prod
+  labels:
+    app: connector
+    tier: ai
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: connector
+  template:
+    metadata:
+      labels:
+        app: connector
+        tier: ai
+    spec:
+      imagePullSecrets:
+        - name: ghcr-registry
+      initContainers:
+        - name: wait-agent
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://agent.taz-prod.svc.cluster.local:5010/health >/dev/null 2>&1; do echo 'Agent bekleniyor...'; sleep 5; done"]
+        - name: wait-vault
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://vault.taz-infra.svc.cluster.local:5001/health >/dev/null 2>&1; do sleep 5; done"]
+      containers:
+        - name: connector
+          image: ghcr.io/ademirel-taztech/ai.connector:latest
+          ports:
+            - containerPort: 5017
+          env:
+            - name: ASPNETCORE_URLS
+              value: "http://+:5017"
+            - name: VAULT_SERVICE_URL
+              value: "http://vault.taz-infra.svc.cluster.local:5001"
+            - name: Services__Agent__BaseUrl
+              value: "http://agent.taz-prod.svc.cluster.local:5010"
+            - name: VaultClient__VaultApiUrl
+              value: "http://vault.taz-infra.svc.cluster.local:5001"
+          envFrom:
+            - configMapRef:
+                name: backend-config
+            - secretRef:
+                name: backend-secret
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5017
+            initialDelaySeconds: 45
+            periodSeconds: 15
+            failureThreshold: 5
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 5017
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "50m"
+            limits:
+              memory: "256Mi"
+              cpu: "300m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: connector
+  namespace: taz-prod
+spec:
+  selector:
+    app: connector
+  ports:
+    - port: 5017
+      targetPort: 5017
+---
+# Connector Worker — background service (no HTTP port)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: connector-worker
+  namespace: taz-prod
+  labels:
+    app: connector-worker
+    tier: ai
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: connector-worker
+  template:
+    metadata:
+      labels:
+        app: connector-worker
+        tier: ai
+    spec:
+      imagePullSecrets:
+        - name: ghcr-registry
+      initContainers:
+        - name: wait-connector-api
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://connector.taz-prod.svc.cluster.local:5017/health >/dev/null 2>&1; do echo 'Connector API bekleniyor...'; sleep 5; done"]
+      containers:
+        - name: connector-worker
+          image: ghcr.io/ademirel-taztech/ai.connector-worker:latest
+          env:
+            - name: DOTNET_ENVIRONMENT
+              value: "Production"
+            - name: VAULT_SERVICE_URL
+              value: "http://vault.taz-infra.svc.cluster.local:5001"
+            - name: Services__Agent__BaseUrl
+              value: "http://agent.taz-prod.svc.cluster.local:5010"
+            - name: VaultClient__VaultApiUrl
+              value: "http://vault.taz-infra.svc.cluster.local:5001"
+          envFrom:
+            - configMapRef:
+                name: backend-config
+            - secretRef:
+                name: backend-secret
+          livenessProbe:
+            exec:
+              command: ["pgrep", "-f", "Taz.AI.Connector.Worker"]
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 3
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "50m"
+            limits:
+              memory: "256Mi"
+              cpu: "300m"

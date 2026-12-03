@@ -1,0 +1,77 @@
+# Analytics Service — Port 5016
+# Deps: rabbitmq + vault
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: analytics
+  namespace: taz-prod
+  labels:
+    app: analytics
+    tier: ai
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: analytics
+  template:
+    metadata:
+      labels:
+        app: analytics
+        tier: ai
+    spec:
+      imagePullSecrets:
+        - name: ghcr-registry
+      initContainers:
+        - name: wait-rabbitmq
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z rabbitmq.taz-infra.svc.cluster.local 5672; do sleep 3; done"]
+        - name: wait-vault
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://vault.taz-infra.svc.cluster.local:5001/health >/dev/null 2>&1; do sleep 5; done"]
+      containers:
+        - name: analytics
+          image: ghcr.io/ademirel-taztech/ai.analytics:latest
+          ports:
+            - containerPort: 5016
+          env:
+            - name: ASPNETCORE_URLS
+              value: "http://+:5016"
+            - name: VAULT_SERVICE_URL
+              value: "http://vault.taz-infra.svc.cluster.local:5001"
+          envFrom:
+            - configMapRef:
+                name: backend-config
+            - secretRef:
+                name: backend-secret
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5016
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 5016
+            initialDelaySeconds: 15
+            periodSeconds: 5
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: analytics
+  namespace: taz-prod
+spec:
+  selector:
+    app: analytics
+  ports:
+    - port: 5016
+      targetPort: 5016

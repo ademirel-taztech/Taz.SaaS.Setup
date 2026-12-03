@@ -1,0 +1,110 @@
+# Slm Service — Port 5022 (cluster-içi Laya judge; gateway route'u YOKTUR)
+# Deps: vault
+# NOT: Model dosyaları docker-compose.apps.yml'de ./models/slm (+ guardrail symlink hedefi)
+# bind-mount ile gelir. Bu node'da /opt/taz-saas/models/slm/v2 Laya ONNX paketi
+# (veya guardrail v4'e symlink) doldurulmuş olmalı.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: slm
+  namespace: taz-prod
+  labels:
+    app: slm
+    tier: ai
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: slm
+  template:
+    metadata:
+      labels:
+        app: slm
+        tier: ai
+    spec:
+      imagePullSecrets:
+        - name: ghcr-registry
+      initContainers:
+        - name: wait-vault
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://vault.taz-infra.svc.cluster.local:5001/health >/dev/null 2>&1; do sleep 5; done"]
+      containers:
+        - name: slm
+          image: ghcr.io/ademirel-taztech/ai.slm:latest
+          ports:
+            - containerPort: 5022
+          env:
+            - name: ASPNETCORE_URLS
+              value: "http://+:5022"
+            - name: VAULT_SERVICE_URL
+              value: "http://vault.taz-infra.svc.cluster.local:5001"
+            - name: OMP_NUM_THREADS
+              value: "2"
+            - name: DOTNET_PROCESSOR_COUNT
+              value: "2"
+            - name: Inference__ModelBasePath
+              value: "/models/slm"
+            - name: Inference__ActiveModelVersion
+              value: "v2"
+            - name: Inference__MaxConcurrency
+              value: "2"
+            - name: Inference__QueueTimeoutMs
+              value: "5000"
+            - name: Inference__IntraOpThreads
+              value: "2"
+            - name: Inference__InterOpThreads
+              value: "1"
+          envFrom:
+            - configMapRef:
+                name: backend-config
+            - secretRef:
+                name: backend-secret
+          volumeMounts:
+            - name: models-slm
+              mountPath: /models/slm
+              readOnly: true
+            - name: models-guardrail
+              mountPath: /models/guardrail
+              readOnly: true
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5022
+            initialDelaySeconds: 45
+            periodSeconds: 15
+            failureThreshold: 5
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: 5022
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "1Gi"
+              cpu: "500m"
+            limits:
+              memory: "2Gi"
+              cpu: "2000m"
+      volumes:
+        - name: models-slm
+          hostPath:
+            path: /opt/taz-saas/models/slm
+            type: Directory
+        - name: models-guardrail
+          hostPath:
+            path: /opt/taz-saas/models/guardrail
+            type: Directory
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: slm
+  namespace: taz-prod
+spec:
+  selector:
+    app: slm
+  ports:
+    - port: 5022
+      targetPort: 5022

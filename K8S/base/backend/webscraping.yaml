@@ -1,0 +1,87 @@
+# WebScraping API — Port 5018
+# Deps: llmgateway + vault
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: webscraping
+  namespace: taz-prod
+  labels:
+    app: webscraping
+    tier: ai
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: webscraping
+  template:
+    metadata:
+      labels:
+        app: webscraping
+        tier: ai
+    spec:
+      imagePullSecrets:
+        - name: ghcr-registry
+      initContainers:
+        - name: wait-llmgateway
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://llmgateway.taz-prod.svc.cluster.local:5011/health >/dev/null 2>&1; do echo 'LlmGateway bekleniyor...'; sleep 5; done"]
+        - name: wait-vault
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://vault.taz-infra.svc.cluster.local:5001/health >/dev/null 2>&1; do sleep 5; done"]
+        - name: wait-chrome
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z chrome.taz-infra.svc.cluster.local 9222; do echo 'Chrome bekleniyor...'; sleep 5; done"]
+      containers:
+        - name: webscraping
+          image: ghcr.io/ademirel-taztech/ai.webscraping:latest
+          ports:
+            - containerPort: 5018
+          env:
+            - name: ASPNETCORE_URLS
+              value: "http://+:5018"
+            - name: VAULT_SERVICE_URL
+              value: "http://vault.taz-infra.svc.cluster.local:5001"
+            - name: Services__LLMGateway__BaseUrl
+              value: "http://llmgateway.taz-prod.svc.cluster.local:5011"
+            - name: VaultClient__VaultApiUrl
+              value: "http://vault.taz-infra.svc.cluster.local:5001"
+            - name: BROWSERSERVICE__ENDPOINT
+              value: "http://chrome.taz-infra.svc.cluster.local:9222"
+          envFrom:
+            - configMapRef:
+                name: backend-config
+            - secretRef:
+                name: backend-secret
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5018
+            initialDelaySeconds: 45
+            periodSeconds: 15
+            failureThreshold: 5
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 5018
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: webscraping
+  namespace: taz-prod
+spec:
+  selector:
+    app: webscraping
+  ports:
+    - port: 5018
+      targetPort: 5018

@@ -1,0 +1,41 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  # ── Namespaces ──────────────────────────────────────────────
+  - namespaces.yaml
+
+  # ── Infra (taz-infra namespace) ─────────────────────────────
+  - infra/postgres.yaml
+  - infra/redis.yaml
+  - infra/rabbitmq.yaml
+  - infra/minio.yaml
+  - infra/seq.yaml
+  - infra/vault.yaml
+
+  # ── Backend (taz-prod namespace) ────────────────────────────
+  # Boot order: llmgateway → {identity, payment, content, bcm} → {prompt, knowledge, toolregistry, conversation, analytics} → agent → connector → gateway
+  - backend/llmgateway.yaml
+  - backend/identity.yaml
+  - backend/payment.yaml
+  - backend/content.yaml
+  - backend/bcm.yaml
+  - backend/prompt.yaml
+  - backend/knowledge.yaml
+  - backend/toolregistry.yaml
+  - backend/conversation.yaml
+  - backend/analytics.yaml
+  - backend/agent.yaml
+  - backend/connector.yaml
+  - backend/gateway.yaml
+
+  # ── Frontend (taz-prod namespace) ───────────────────────────
+  - frontend/fe-web.yaml
+  - frontend/fe-app.yaml
+  - frontend/fe-admin.yaml
+  - frontend/fe-landing.yaml
+  - frontend/fe-widget.yaml
+
+  # ── Ingress ─────────────────────────────────────────────────
+  - ingress/ip-whitelist-middleware.yaml
+  - ingress/ingress.yaml

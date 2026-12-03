@@ -1,0 +1,435 @@
+# Taz.SaaS — Kubernetes Kurulum Rehberi
+
+## Genel Bakış
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│  taz-infra namespace                                         │
+│  postgres → redis + rabbitmq + minio + seq → vault          │
+├──────────────────────────────────────────────────────────────┤
+│  taz-prod namespace                                          │
+│  llmgateway →                                               │
+│    identity + payment + content + bcm +                     │
+│    prompt + knowledge + toolregistry + conversation +        │
+│    analytics →                                              │
+│      agent →                                               │
+│        gateway                                              │
+│  fe-web + fe-app + fe-admin + fe-landing + fe-widget        │
+└──────────────────────────────────────────────────────────────┘
+```
+
+**Traefik** ingress controller ile domain yönlendirmesi:
+- `api.taztech.tr` → gateway (port 5000)
+- `app.taztech.tr` → fe-app (port 3001)
+- `admin.taztech.tr` → fe-admin (port 3002)
+- `taztech.tr / www.taztech.tr` → fe-landing (port 3003)
+- `web.taztech.tr` → fe-web (port 3000)
+- `widget.taztech.tr` → fe-widget (port 3004)
+- `vault.taztech.tr` → vault (port 5001) ⚠️ IP whitelist
+- `logs.taztech.tr` → seq (port 80) ⚠️ IP whitelist
+- `storage.taztech.tr` → minio console (port 9001) ⚠️ IP whitelist
+- `mq.taztech.tr` → rabbitmq management (port 15672) ⚠️ IP whitelist
+
+---
+
+## 1. VPS Kurulumu (Tek Seferlik)
+
+### Adım 1: VPS'e K3s kur
+
+```bash
+ssh root@VPS_IP
+
+# Scripti VPS'e kopyala ve çalıştır
+scp infra/k8s/scripts/vps-setup.sh root@VPS_IP:/tmp/
+
+ssh root@VPS_IP "bash /tmp/vps-setup.sh"
+```
+
+Veya doğrudan VPS üzerinde:
+```bash
+export VPS_IP=1.2.3.4
+export EMAIL=admin@taztech.tr
+export TLS_MODE=letsencrypt   # letsencrypt | manual | none
+bash vps-setup.sh
+```
+
+**TLS Seçenekleri:**
+| Mode | Açıklama | Ne Zaman Kullan |
+|------|----------|-----------------|
+| `letsencrypt` | Traefik otomatik sertifika alır | Public domain, internet erişimli sunucu |
+| `manual` | Kendi sertifikanı getir (BYOC) | Kurumsal/wildcard sertifika, özel CA |
+| `none` | HTTP only, TLS yok | Private/internal ağ, geliştirme ortamı |
+
+### Adım 2: kubeconfig'i local'e al
+
+```bash
+scp root@VPS_IP:/etc/rancher/k3s/k3s.yaml ~/.kube/taz-k3s.yaml
+sed -i '' 's/127.0.0.1/VPS_IP/' ~/.kube/taz-k3s.yaml
+export KUBECONFIG=~/.kube/taz-k3s.yaml
+kubectl get nodes
+```
+
+---
+
+## 2. İlk Uygulama Kurulumu
+
+### Adım 3: Secrets dosyasını hazırla
+
+```bash
+cd infra/k8s/overlays/prod
+cp .env.secrets.example .env.secrets
+# .env.secrets dosyasını düzenle — tüm CHANGE_ME değerlerini doldur
+```
+
+### Adım 4: TLS mode'u seç (prod overlay'de)
+
+`overlays/prod/kustomization.yaml` dosyasını aç, `patches` bölümünde:
+
+```yaml
+patches:
+  # SEÇENEK 1 (Let's Encrypt):
+  - path: patches/tls-letsencrypt.yaml   # aktif
+
+  # SEÇENEK 2 (Manuel sertifika):
+  # - path: patches/tls-manual.yaml      # yorumu kaldır, yukarıyı yorum yap
+
+  # SEÇENEK 3 (TLS yok):
+  # Her ikisini de yorum yap
+```
+
+**Manuel sertifika için önce secret oluştur:**
+```bash
+kubectl create secret tls taz-tls-prod \
+  --cert=path/to/tls.crt \
+  --key=path/to/tls.key \
+  -n taz-prod
+
+kubectl create secret tls taz-tls-infra \
+  --cert=path/to/tls.crt \
+  --key=path/to/tls.key \
+  -n taz-infra
+```
+
+### Adım 5: IP Whitelist ayarla
+
+`overlays/prod/patches/ip-whitelist-prod.yaml` dosyasında ofis/VPN IP'nizi ekleyin:
+```yaml
+sourceRange:
+  - "127.0.0.1/32"
+  - "YOUR_OFFICE_IP/32"   # ← kendi IP'niz
+```
+
+### Adım 6: RabbitMQ custom image'ını push et
+
+```bash
+export GH_USER=kullanici
+export GH_TOKEN=token
+docker login ghcr.io -u $GH_USER -p $GH_TOKEN
+task k8s:push:rabbitmq
+```
+
+### Adım 7: Deploy et
+
+```bash
+export KUBECONFIG=~/.kube/taz-k3s.yaml
+export GH_USER=kullanici
+export GH_TOKEN=token
+
+# install.sh her şeyi yapar:
+bash infra/k8s/scripts/install.sh
+
+# VEYA manuel adımlar:
+task k8s:setup ENV=prod
+task k8s:deploy ENV=prod
+```
+
+---
+
+## 3. Günlük Operasyonlar
+
+### Tüm pod'ların durumu
+```bash
+task k8s:status
+# veya
+kubectl get pods -A
+```
+
+### Servis logları
+```bash
+task k8s:logs SVC=gateway
+task k8s:logs SVC=identity
+task k8s:logs SVC=vault
+```
+
+### Tek servis güncelle
+```bash
+task k8s:deploy:one SVC=gateway TAG=v1.2.4
+task k8s:deploy:one SVC=fe-app TAG=v1.2.4
+```
+
+### Tüm stack güncelle
+```bash
+task k8s:deploy ENV=prod TAG=v1.2.3
+# veya script ile:
+bash infra/k8s/scripts/update.sh TAG=v1.2.3
+```
+
+### Rollback
+```bash
+task k8s:rollback SVC=gateway
+kubectl rollout undo deployment/gateway -n taz-prod
+```
+
+### Servis restart
+```bash
+task k8s:restart SVC=identity
+kubectl rollout restart deployment/identity -n taz-prod
+```
+
+### Pod'a shell
+```bash
+task k8s:exec SVC=identity
+kubectl exec -it deployment/identity -n taz-prod -- /bin/sh
+```
+
+### Config/secret güncelle
+```bash
+# .env.config veya .env.secrets'ı düzenledikten sonra:
+task k8s:secrets:apply ENV=prod
+kubectl apply -k infra/k8s/overlays/prod
+
+# Servislerin yeni değerleri alması için restart:
+task k8s:restart SVC=<servis>
+```
+
+---
+
+## 4. Dosya Yapısı
+
+```
+infra/k8s/
+├── base/                          # Kustomize base layer
+│   ├── namespaces.yaml            # taz-infra + taz-prod
+│   ├── kustomization.yaml         # Tüm kaynakları listeler
+│   ├── infra/                     # taz-infra namespace servisleri
+│   │   ├── postgres.yaml          # PostgreSQL 17 + pgvector
+│   │   ├── redis.yaml             # Redis 7
+│   │   ├── rabbitmq.yaml          # RabbitMQ 3.13 + delayed plugin
+│   │   ├── minio.yaml             # MinIO object storage
+│   │   ├── seq.yaml               # Seq log aggregation
+│   │   └── vault.yaml             # Vault config service
+│   ├── backend/                   # taz-prod namespace — .NET servisleri
+│   │   ├── identity.yaml          # Port 5003
+│   │   ├── payment.yaml           # Port 5010
+│   │   ├── agent.yaml             # Port 5011
+│   │   ├── prompt.yaml            # Port 5005
+│   │   ├── knowledge.yaml         # Port 5013
+│   │   ├── toolregistry.yaml      # Port 5014
+│   │   ├── conversation.yaml      # Port 5015
+│   │   ├── analytics.yaml         # Port 5016
+│   │   ├── llmgateway.yaml        # Port 5004
+│   │   ├── content.yaml           # Port 5012
+│   │   ├── bcm.yaml               # Port 5013
+│   │   └── gateway.yaml           # Port 5000 — EN SON BAŞLAR
+│   ├── frontend/                  # taz-prod namespace — Next.js uygulamaları
+│   │   ├── fe-web.yaml            # Port 3000
+│   │   ├── fe-app.yaml            # Port 3001
+│   │   ├── fe-admin.yaml          # Port 3002
+│   │   ├── fe-landing.yaml        # Port 3003
+│   │   └── fe-widget.yaml         # Port 3004
+│   └── ingress/
+│       ├── ingress.yaml           # Traefik ingress kuralları
+│       └── ip-whitelist-middleware.yaml
+├── overlays/
+│   ├── dev/                       # Dev ortam override'ları
+│   │   ├── kustomization.yaml
+│   │   ├── .env.config            # Non-secret config (git'e gider)
+│   │   ├── .env.secrets.example   # Secret template
+│   │   └── .env.secrets           # Gerçek secrets (gitignore!)
+│   └── prod/                      # Prod ortam override'ları
+│       ├── kustomization.yaml
+│       ├── .env.config            # Non-secret config (git'e gider)
+│       ├── .env.secrets.example   # Secret template
+│       ├── .env.secrets           # Gerçek secrets (gitignore!)
+│       └── patches/
+│           ├── tls-letsencrypt.yaml  # Let's Encrypt TLS patch
+│           ├── tls-manual.yaml       # Manuel sertifika TLS patch
+│           └── ip-whitelist-prod.yaml
+├── scripts/
+│   ├── vps-setup.sh               # K3s + Traefik kurulumu
+│   ├── install.sh                 # İlk kurulum
+│   └── update.sh                  # Güncelleme
+└── gitea-workflows/               # STALE/NON-CANONICAL — bkz. not aşağıda, çalışan değil
+    ├── backend-deploy.yml
+    └── frontend-deploy.yml
+```
+
+**CI/CD dosya konumu notu (düzeltildi 2026-07-24):** GHCR Actions yalnızca repo
+kökündeki `.gitea/workflows/*` altını çalıştırır. Gerçek, aktif backend deploy
+workflow'u `Taz.SaaS.Backend/.gitea/workflows/backend-deploy.yml`'dir (Kustomize +
+`task k8s:*` tabanlı, OPS test gate'i dahil). Yukarıdaki `infra/k8s/gitea-workflows/`
+altındaki kopya eskidir (matrix-per-service build, test gate yok, Taskfile'a hiç
+bağlı değil) ve GHCR tarafından hiçbir zaman tetiklenmez — sadece referans/arşiv
+amaçlı burada duruyor, silinip silinmeyeceği `.taa/backlog.md`'de takip ediliyor.
+
+---
+
+## 5. Secret Yönetimi
+
+### Secret Yapısı
+
+| Secret Name | Namespace | İçerik |
+|------------|-----------|--------|
+| `postgres-secret` | taz-infra | POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB |
+| `rabbitmq-secret` | taz-infra | RABBITMQ_DEFAULT_USER, RABBITMQ_DEFAULT_PASS |
+| `minio-secret` | taz-infra | MINIO_ROOT_USER, MINIO_ROOT_PASSWORD |
+| `vault-secret` | taz-infra | Vault credentials + seeded secret değerleri |
+| `backend-secret` | taz-prod | VAULT_INTERNAL_API_KEY + backend sensitive config |
+
+Tüm secretlar `.env.secrets` dosyasından kustomize tarafından üretilir.
+
+### Secret güvenli aktarım
+
+```bash
+# Prod secrets dosyasını şifreleyerek paylaş (ansible-vault veya gpg ile):
+gpg --symmetric --cipher-algo AES256 overlays/prod/.env.secrets
+# → overlays/prod/.env.secrets.gpg (bu git'e gidebilir)
+
+# Deşifre et:
+gpg overlays/prod/.env.secrets.gpg
+```
+
+---
+
+## 6. Boot Sırası
+
+initContainer'lar sayesinde K8s boot sırası otomatik yönetilir:
+
+```
+1. postgres (StatefulSet — en önce)
+       ↓
+2. redis + rabbitmq + minio + seq (paralel)
+       ↓
+3. vault (redis hazır olmasını bekler)
+       ↓
+4. llmgateway (postgres + rabbitmq + vault bekler)
+       ↓
+5. identity + payment + content + bcm (postgres/redis + vault bekler)
+   prompt + knowledge + toolregistry + conversation + analytics (llmgateway + vault bekler)
+       ↓
+6. agent (tüm AI servisleri bekler)
+       ↓
+7. gateway (tüm backend servisleri bekler — EN SON)
+       
+   [paralel] fe-web + fe-app + fe-admin + fe-landing + fe-widget
+```
+
+---
+
+## 7. Sorun Giderme
+
+### Pod başlamıyor
+```bash
+kubectl describe pod <pod-name> -n taz-prod
+kubectl logs <pod-name> -n taz-prod --previous
+```
+
+### initContainer beklemede kaldı
+```bash
+# Hangi initContainer bekliyor:
+kubectl describe pod <pod-name> -n taz-prod | grep -A5 "Init Containers"
+# initContainer logları:
+kubectl logs <pod-name> -c wait-vault -n taz-prod
+```
+
+### Secret eksik
+```bash
+kubectl get secrets -n taz-prod
+kubectl get secrets -n taz-infra
+# Secret içeriğini kontrol:
+kubectl get secret backend-secret -n taz-prod -o jsonpath='{.data}' | jq 'keys'
+```
+
+### Ingress çalışmıyor
+```bash
+kubectl get ingress -A
+kubectl describe ingress api-ingress -n taz-prod
+# Traefik logları:
+kubectl logs -l app.kubernetes.io/name=traefik -n kube-system --tail=50
+```
+
+### Let's Encrypt sertifika alınamıyor
+- Domain'lerin DNS kaydı VPS IP'ye yönlendirilmeli
+- Port 80 ve 443 açık olmalı
+- Traefik loglarını kontrol et (bkz. yukarısı)
+- `acme.json` içeriği: Traefik pod'una exec at, `/data/acme.json` dosyasına bak
+
+### Vault sync sorunu
+```bash
+# Vault logları:
+kubectl logs -l app=vault -n taz-infra --tail=100
+# Manuel sync tetikle:
+kubectl exec -it deployment/gateway -n taz-prod -- \
+  wget -qO- -X POST http://vault.taz-infra.svc.cluster.local:5001/api/v1/secrets/sync/prod \
+  --header "X-Vault-Api-Key: $VAULT_INTERNAL_API_KEY"
+```
+
+---
+
+## 8. CI/CD Kurulumu
+
+### GHCR Repository Secrets
+
+GHCR repo → Settings → Secrets and Variables → Actions:
+
+| Secret | Değer |
+|--------|-------|
+| `GH_USER` | GHCR kullanıcı adı |
+| `GH_TOKEN` | GHCR personal access token (package:write) |
+| `KUBECONFIG_B64` | Base64 encoded kubeconfig |
+
+**KUBECONFIG_B64 oluşturma:**
+```bash
+cat ~/.kube/taz-k3s.yaml | base64 | tr -d '\n'
+# Çıktıyı KUBECONFIG_B64 secret'ına yapıştır
+```
+
+### Workflow tetikleyiciler
+- `main` branch'e push → `Taz.SaaS.Backend/.gitea/workflows/backend-deploy.yml`
+  otomatik tetiklenir (bkz. §4'teki not — `infra/k8s/gitea-workflows/` altındaki
+  kopya değil)
+- Tüm backend servisler paralel build edilir
+- Build bitince tek deploy job
+
+---
+
+## 9. Bakım
+
+### Disk kullanımı
+```bash
+kubectl exec -it deployment/minio -n taz-infra -- du -sh /data
+kubectl exec -it -l app=postgres -n taz-infra -- psql -U ademirel -c "\l+"
+```
+
+### Log temizleme (Seq)
+Seq logları `seq-data` PVC'de tutulur. Seq UI'dan (logs.taztech.tr) retention policy ayarlayın.
+
+### Yedekleme
+
+**PostgreSQL:**
+```bash
+kubectl exec -it -l app=postgres -n taz-infra -- \
+  pg_dump -U ademirel TazSaaS > backup_$(date +%Y%m%d).sql
+```
+
+**MinIO:**
+```bash
+# mc (MinIO Client) ile:
+mc mirror minio/tenant backup/tenant/
+```
+
+**Vault:**
+```bash
+# vault-data PVC içeriği (SQLite):
+kubectl cp taz-infra/$(kubectl get pod -l app=vault -n taz-infra -o name | head -1 | cut -d/ -f2):/app/data/vault.db ./vault-backup.db
+```

@@ -1,0 +1,78 @@
+# Business Service — Port 5006
+# Deps: postgres + vault
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: business
+  namespace: taz-prod
+  labels:
+    app: business
+    tier: backend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: business
+  template:
+    metadata:
+      labels:
+        app: business
+        tier: backend
+    spec:
+      imagePullSecrets:
+        - name: ghcr-registry
+      initContainers:
+        - name: wait-postgres
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z postgres.taz-infra.svc.cluster.local 5432; do sleep 3; done"]
+        - name: wait-vault
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://vault.taz-infra.svc.cluster.local:5001/health >/dev/null 2>&1; do sleep 5; done"]
+      containers:
+        - name: business
+          image: ghcr.io/ademirel-taztech/business:latest
+          ports:
+            - containerPort: 5006
+          env:
+            - name: ASPNETCORE_URLS
+              value: "http://+:5006"
+            - name: VAULT_SERVICE_URL
+              value: "http://vault.taz-infra.svc.cluster.local:5001"
+          envFrom:
+            - configMapRef:
+                name: backend-config
+            - secretRef:
+                name: backend-secret
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5006
+            initialDelaySeconds: 45
+            periodSeconds: 15
+            failureThreshold: 5
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 5006
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "100m"
+            limits:
+              memory: "1Gi"
+              cpu: "1000m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: business
+  namespace: taz-prod
+spec:
+  selector:
+    app: business
+  ports:
+    - port: 5006
+      targetPort: 5006

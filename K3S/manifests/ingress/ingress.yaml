@@ -1,0 +1,168 @@
+# =============================================================
+# Traefik Ingress — Base (HTTP-only)
+# TLS için overlay'deki patch dosyalarını kullan:
+#   - overlays/prod/patches/tls-letsencrypt.yaml  → Let's Encrypt
+#   - overlays/prod/patches/tls-manual.yaml        → Kendi sertifikanı getir
+#   - TLS'siz kullanmak için patch ekleme
+#
+# Domain yapısı:
+#   taztech.tr / www.taztech.tr → Landing
+#   app.taztech.tr              → App (kullanıcı UI)
+#   admin.taztech.tr            → Admin Panel
+#   web.taztech.tr              → Web
+#   widget.taztech.tr           → Widget embed
+#   api.taztech.tr              → API Gateway
+#   vault.taztech.tr            → Vault (internal-only)
+#   logs.taztech.tr             → Seq UI (internal-only)
+#   storage.taztech.tr          → MinIO Console (internal-only)
+#   mq.taztech.tr               → RabbitMQ Management (internal-only)
+# =============================================================
+
+# ─── Public: API Gateway ──────────────────────────────────────
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: api-ingress
+  namespace: taz-prod
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: web
+spec:
+  rules:
+    - host: api.taztech.tr
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: gateway
+                port:
+                  number: 5000
+
+# ─── Public: Frontend ─────────────────────────────────────────
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: frontend-ingress
+  namespace: taz-prod
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: web
+spec:
+  rules:
+    - host: taztech.tr
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: fe-landing
+                port:
+                  number: 3003
+    - host: www.taztech.tr
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: fe-landing
+                port:
+                  number: 3003
+    - host: app.taztech.tr
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: fe-app
+                port:
+                  number: 3001
+    - host: admin.taztech.tr
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: fe-admin
+                port:
+                  number: 3002
+    - host: web.taztech.tr
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: fe-web
+                port:
+                  number: 3000
+    - host: widget.taztech.tr
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: fe-widget
+                port:
+                  number: 3004
+
+# ─── Internal: Infra Araçları (IP whitelist ile korunur) ──────
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: internal-ingress
+  namespace: taz-infra
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: web
+    # IP whitelist — sadece belirtilen IP'lerden erişim
+    # Prod overlay'de daha kısıtlı IP aralığı set edilir
+    traefik.ingress.kubernetes.io/router.middlewares: taz-infra-ip-whitelist@kubernetescrd
+spec:
+  rules:
+    - host: vault.taztech.tr
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: vault
+                port:
+                  number: 5001
+    - host: logs.taztech.tr
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: seq
+                port:
+                  number: 80
+    - host: storage.taztech.tr
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: minio
+                port:
+                  number: 9001
+    - host: mq.taztech.tr
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: rabbitmq
+                port:
+                  number: 15672

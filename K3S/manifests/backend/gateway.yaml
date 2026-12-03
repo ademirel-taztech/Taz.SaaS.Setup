@@ -1,0 +1,113 @@
+# API Gateway — Port 5000 — EN SON BAŞLAR
+# Deps: identity + payment + bcm + llmgateway + agent + conversation + toolregistry + prompt + knowledge + analytics + vault
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: taz-prod
+  labels:
+    app: gateway
+    tier: core
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gateway
+  template:
+    metadata:
+      labels:
+        app: gateway
+        tier: core
+    spec:
+      imagePullSecrets:
+        - name: ghcr-registry
+      initContainers:
+        - name: wait-identity
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://identity.taz-prod.svc.cluster.local:5002/health >/dev/null 2>&1; do echo 'Identity bekleniyor...'; sleep 5; done"]
+        - name: wait-payment
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://payment.taz-prod.svc.cluster.local:5003/health >/dev/null 2>&1; do echo 'Payment bekleniyor...'; sleep 5; done"]
+        - name: wait-bcm
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://bcm.taz-prod.svc.cluster.local:5005/health >/dev/null 2>&1; do echo 'BCM bekleniyor...'; sleep 5; done"]
+        - name: wait-agent
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://agent.taz-prod.svc.cluster.local:5010/health >/dev/null 2>&1; do echo 'Agent bekleniyor...'; sleep 5; done"]
+        - name: wait-llmgateway
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://llmgateway.taz-prod.svc.cluster.local:5011/health >/dev/null 2>&1; do sleep 5; done"]
+        - name: wait-analytics
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://analytics.taz-prod.svc.cluster.local:5016/health >/dev/null 2>&1; do sleep 5; done"]
+      containers:
+        - name: gateway
+          image: ghcr.io/ademirel-taztech/gateway:latest
+          ports:
+            - containerPort: 5000
+          env:
+            - name: ASPNETCORE_URLS
+              value: "http://+:5000"
+            # YARP Reverse Proxy cluster adresleri
+            - name: ReverseProxy__Clusters__identity-cluster__Destinations__identity-destination__Address
+              value: "http://identity.taz-prod.svc.cluster.local:5002"
+            - name: ReverseProxy__Clusters__payment-cluster__Destinations__payment-destination__Address
+              value: "http://payment.taz-prod.svc.cluster.local:5003"
+            - name: ReverseProxy__Clusters__content-cluster__Destinations__content-destination__Address
+              value: "http://content.taz-prod.svc.cluster.local:5004"
+            - name: ReverseProxy__Clusters__bcm-cluster__Destinations__bcm-destination__Address
+              value: "http://bcm.taz-prod.svc.cluster.local:5005"
+            - name: ReverseProxy__Clusters__agent-cluster__Destinations__agent-destination__Address
+              value: "http://agent.taz-prod.svc.cluster.local:5010"
+            - name: ReverseProxy__Clusters__llmgateway-cluster__Destinations__llmgateway-destination__Address
+              value: "http://llmgateway.taz-prod.svc.cluster.local:5011"
+            - name: ReverseProxy__Clusters__conversation-cluster__Destinations__conversation-destination__Address
+              value: "http://conversation.taz-prod.svc.cluster.local:5015"
+            - name: ReverseProxy__Clusters__toolregistry-cluster__Destinations__toolregistry-destination__Address
+              value: "http://toolregistry.taz-prod.svc.cluster.local:5014"
+            - name: ReverseProxy__Clusters__prompt-cluster__Destinations__prompt-destination__Address
+              value: "http://prompt.taz-prod.svc.cluster.local:5012"
+            - name: ReverseProxy__Clusters__knowledge-cluster__Destinations__knowledge-destination__Address
+              value: "http://knowledge.taz-prod.svc.cluster.local:5013"
+            - name: ReverseProxy__Clusters__analytics-cluster__Destinations__analytics-destination__Address
+              value: "http://analytics.taz-prod.svc.cluster.local:5016"
+            - name: ReverseProxy__Clusters__vault-cluster__Destinations__d1__Address
+              value: "http://vault.taz-infra.svc.cluster.local:5001"
+          envFrom:
+            - configMapRef:
+                name: backend-config
+            - secretRef:
+                name: backend-secret
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5000
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 5000
+            initialDelaySeconds: 15
+            periodSeconds: 5
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: taz-prod
+spec:
+  selector:
+    app: gateway
+  ports:
+    - port: 5000
+      targetPort: 5000

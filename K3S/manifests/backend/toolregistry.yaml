@@ -1,0 +1,77 @@
+# ToolRegistry Service — Port 5014
+# Deps: postgres + redis + vault
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: toolregistry
+  namespace: taz-prod
+  labels:
+    app: toolregistry
+    tier: ai
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: toolregistry
+  template:
+    metadata:
+      labels:
+        app: toolregistry
+        tier: ai
+    spec:
+      imagePullSecrets:
+        - name: ghcr-registry
+      initContainers:
+        - name: wait-postgres
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z postgres.taz-infra.svc.cluster.local 5432; do sleep 3; done"]
+        - name: wait-vault
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://vault.taz-infra.svc.cluster.local:5001/health >/dev/null 2>&1; do sleep 5; done"]
+      containers:
+        - name: toolregistry
+          image: ghcr.io/ademirel-taztech/ai.toolregistry:latest
+          ports:
+            - containerPort: 5014
+          env:
+            - name: ASPNETCORE_URLS
+              value: "http://+:5014"
+            - name: VAULT_SERVICE_URL
+              value: "http://vault.taz-infra.svc.cluster.local:5001"
+          envFrom:
+            - configMapRef:
+                name: backend-config
+            - secretRef:
+                name: backend-secret
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5014
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 5014
+            initialDelaySeconds: 15
+            periodSeconds: 5
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: toolregistry
+  namespace: taz-prod
+spec:
+  selector:
+    app: toolregistry
+  ports:
+    - port: 5014
+      targetPort: 5014

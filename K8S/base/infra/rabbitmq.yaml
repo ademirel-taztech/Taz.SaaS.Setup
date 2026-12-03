@@ -1,0 +1,87 @@
+# =============================================================
+# RabbitMQ 3.13 + delayed-message plugin — taz-infra namespace
+# Custom image: ghcr.io/ademirel-taztech/rabbitmq:3.13-delayed
+# Build: task k8s:push:rabbitmq
+# Secret kaynağı: overlay/.env.secrets → rabbitmq-secret
+# =============================================================
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rabbitmq
+  namespace: taz-infra
+  labels:
+    app: rabbitmq
+    tier: infra
+spec:
+  serviceName: rabbitmq
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rabbitmq
+  template:
+    metadata:
+      labels:
+        app: rabbitmq
+        tier: infra
+    spec:
+      imagePullSecrets:
+        - name: ghcr-registry
+      containers:
+        - name: rabbitmq
+          image: ghcr.io/ademirel-taztech/rabbitmq:3.13-delayed
+          ports:
+            - containerPort: 5672
+              name: amqp
+            - containerPort: 15672
+              name: management
+          envFrom:
+            - secretRef:
+                name: rabbitmq-secret
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/rabbitmq
+          livenessProbe:
+            exec:
+              command: ["rabbitmq-diagnostics", "-q", "ping"]
+            initialDelaySeconds: 60
+            periodSeconds: 15
+            failureThreshold: 5
+          readinessProbe:
+            exec:
+              command: ["rabbitmq-diagnostics", "-q", "ping"]
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "1Gi"
+              cpu: "500m"
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq
+  namespace: taz-infra
+spec:
+  selector:
+    app: rabbitmq
+  clusterIP: None     # Headless — rabbitmq.taz-infra.svc.cluster.local
+  ports:
+    - port: 5672
+      name: amqp
+      targetPort: 5672
+    - port: 15672
+      name: management
+      targetPort: 15672

@@ -1,0 +1,62 @@
+# Frontend: App — Port 3001
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fe-app
+  namespace: taz-prod
+  labels:
+    app: fe-app
+    tier: frontend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fe-app
+  template:
+    metadata:
+      labels:
+        app: fe-app
+        tier: frontend
+    spec:
+      imagePullSecrets:
+        - name: ghcr-registry
+      containers:
+        - name: fe-app
+          image: ghcr.io/ademirel-taztech/taz-app:latest
+          ports:
+            - containerPort: 3001
+          envFrom:
+            - configMapRef:
+                name: frontend-config
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 3001
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 3001
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "50m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fe-app
+  namespace: taz-prod
+spec:
+  selector:
+    app: fe-app
+  ports:
+    - port: 3001
+      targetPort: 3001

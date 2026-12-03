@@ -1,0 +1,77 @@
+# Prompt Service — Port 5012
+# Deps: llmgateway + vault
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prompt
+  namespace: taz-prod
+  labels:
+    app: prompt
+    tier: ai
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: prompt
+  template:
+    metadata:
+      labels:
+        app: prompt
+        tier: ai
+    spec:
+      imagePullSecrets:
+        - name: ghcr-registry
+      initContainers:
+        - name: wait-llmgateway
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://llmgateway.taz-prod.svc.cluster.local:5011/health >/dev/null 2>&1; do echo 'LLMGateway bekleniyor...'; sleep 5; done"]
+        - name: wait-vault
+          image: busybox:1.36
+          command: ["sh", "-c", "until wget -qO- http://vault.taz-infra.svc.cluster.local:5001/health >/dev/null 2>&1; do sleep 5; done"]
+      containers:
+        - name: prompt
+          image: ghcr.io/ademirel-taztech/ai.prompt:latest
+          ports:
+            - containerPort: 5012
+          env:
+            - name: ASPNETCORE_URLS
+              value: "http://+:5012"
+            - name: VAULT_SERVICE_URL
+              value: "http://vault.taz-infra.svc.cluster.local:5001"
+          envFrom:
+            - configMapRef:
+                name: backend-config
+            - secretRef:
+                name: backend-secret
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5012
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 5012
+            initialDelaySeconds: 15
+            periodSeconds: 5
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prompt
+  namespace: taz-prod
+spec:
+  selector:
+    app: prompt
+  ports:
+    - port: 5012
+      targetPort: 5012

@@ -1,0 +1,92 @@
+# =============================================================
+# Seq — Structured Log Aggregation — taz-infra namespace
+# UI: logs.taztech.tr (Ingress üzerinden)
+# Ingestion: http://seq.taz-infra.svc.cluster.local:5341
+# =============================================================
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: seq
+  namespace: taz-infra
+  labels:
+    app: seq
+    tier: infra
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: seq
+  template:
+    metadata:
+      labels:
+        app: seq
+        tier: infra
+    spec:
+      containers:
+        - name: seq
+          image: docker.io/datalust/seq:latest
+          ports:
+            - containerPort: 80
+              name: ui
+            - containerPort: 5341
+              name: ingestion
+          env:
+            - name: ACCEPT_EULA
+              value: "Y"
+            - name: SEQ_FIRSTRUN_NOAUTHENTICATION
+              value: "true"
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          livenessProbe:
+            httpGet:
+              path: /api
+              port: 80
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /api
+              port: 80
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "100m"
+            limits:
+              memory: "1Gi"
+              cpu: "500m"
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: seq-data
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: seq-data
+  namespace: taz-infra
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: seq
+  namespace: taz-infra
+spec:
+  selector:
+    app: seq
+  ports:
+    - port: 80
+      name: ui
+      targetPort: 80
+    - port: 5341
+      name: ingestion
+      targetPort: 5341

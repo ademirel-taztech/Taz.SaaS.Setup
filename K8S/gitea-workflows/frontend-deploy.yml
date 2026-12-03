@@ -1,0 +1,88 @@
+name: Frontend Deploy
+
+on:
+  push:
+    branches:
+      - main
+    # Frontend repo'sunda bu workflow tetiklenir
+    # Backend repo'sundan trigger için workflow_dispatch kullanılabilir
+
+env:
+  REGISTRY: ghcr.io
+  NAMESPACE: ademirel-taztech
+
+jobs:
+  build-push:
+    name: Build & Push (${{ matrix.app }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        app: [web, app, admin, landing, widget]
+      fail-fast: false
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Frontend monorepo
+          repository: ademirel-taztech/taz-saas-frontends
+
+      - name: Set image tag
+        id: tag
+        run: echo "TAG=${GITHUB_SHA::8}" >> $GITHUB_OUTPUT
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.GH_USER }}
+          password: ${{ secrets.GH_TOKEN }}
+
+      - name: Build & Push
+        run: |
+          IMAGE="${{ env.REGISTRY }}/${{ env.NAMESPACE }}/taz-${{ matrix.app }}:${{ steps.tag.outputs.TAG }}"
+          docker build -f apps/${{ matrix.app }}/Dockerfile -t "${IMAGE}" .
+          docker push "${IMAGE}"
+          # latest tag da push et
+          docker tag "${IMAGE}" "${{ env.REGISTRY }}/${{ env.NAMESPACE }}/taz-${{ matrix.app }}:latest"
+          docker push "${{ env.REGISTRY }}/${{ env.NAMESPACE }}/taz-${{ matrix.app }}:latest"
+
+  deploy:
+    name: Deploy Frontend to K3s
+    needs: build-push
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: taz.saas/taz-saas-backend
+
+      - name: Set image tag
+        id: tag
+        run: echo "TAG=${GITHUB_SHA::8}" >> $GITHUB_OUTPUT
+
+      - name: Setup kubectl + kustomize
+        run: |
+          curl -LO "https://dl.k8s.io/release/$(curl -Ls https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+          chmod +x kubectl && mv kubectl /usr/local/bin/
+          curl -s "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash
+          mv kustomize /usr/local/bin/
+
+      - name: Set kubeconfig
+        run: |
+          mkdir -p ~/.kube
+          echo "${{ secrets.KUBECONFIG_B64 }}" | base64 -d > ~/.kube/config
+          chmod 600 ~/.kube/config
+
+      - name: Update FE image tags & deploy
+        run: |
+          TAG="${{ steps.tag.outputs.TAG }}"
+          IMAGE_BASE="${{ env.REGISTRY }}/${{ env.NAMESPACE }}"
+          cd infra/k8s/overlays/prod
+
+          for app in taz-web taz-app taz-admin taz-landing taz-widget; do
+            kustomize edit set image ${IMAGE_BASE}/${app}:${TAG}
+          done
+
+          kubectl apply -k .
+          kubectl rollout status deployment -n taz-prod -l tier=frontend --timeout=300s

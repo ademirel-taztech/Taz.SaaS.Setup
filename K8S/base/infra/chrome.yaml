@@ -1,0 +1,71 @@
+# Headless Chrome / CDP — taz-infra namespace
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chrome
+  namespace: taz-infra
+  labels:
+    app: chrome
+    tier: infra
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: chrome
+  template:
+    metadata:
+      labels:
+        app: chrome
+        tier: infra
+    spec:
+      containers:
+        - name: chrome
+          image: docker.io/chromedp/headless-shell:latest
+          entrypoint:
+            - /bin/sh
+          command:
+            - -c
+            - |
+              /headless-shell/headless-shell \
+                --no-sandbox \
+                --use-gl=angle \
+                --use-angle=swiftshader \
+                --remote-debugging-port=9333 \
+                --headless \
+                --disable-gpu &
+              sleep 2
+              socat TCP-LISTEN:9222,fork,reuseaddr TCP:127.0.0.1:9333
+          ports:
+            - name: cdp
+              containerPort: 9222
+          readinessProbe:
+            tcpSocket:
+              port: 9222
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: 9222
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: chrome
+  namespace: taz-infra
+spec:
+  selector:
+    app: chrome
+  ports:
+    - name: cdp
+      port: 9222
+      targetPort: 9222

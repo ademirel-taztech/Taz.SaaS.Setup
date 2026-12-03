@@ -1,0 +1,153 @@
+# =============================================================
+# STALE / NON-CANONICAL — DO NOT EDIT AS IF THIS RUNS
+# =============================================================
+# Flagged 2026-07-24 (OPS düzelt, run 2026-07-23-bcm-matrix-backend). GHCR Actions
+# only executes workflows under `.gitea/workflows/*` at the repo root — a workflow
+# file living under `infra/k8s/gitea-workflows/` is NEVER picked up by GHCR, no
+# matter what its `on:` triggers say. The file that actually runs on every push to
+# `main` is `Taz.SaaS.Backend/.gitea/workflows/backend-deploy.yml` (matrix-per-service
+# build predates the Kustomize/task-based deploy and the OPS-added test gate — this
+# copy has neither). `infra/k8s/README.md`'s file tree previously implied this copy
+# was canonical; that has been corrected to point at `.gitea/workflows/`. This file
+# is left in place (not deleted) because removing it wasn't judged safe/in-scope for
+# an OPS düzelt pass — see `.taa/backlog.md` for the tracked follow-up to either
+# delete it or turn it into an explicit historical/reference note.
+# =============================================================
+name: Backend Deploy
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'Gateway/**'
+      - 'Identity/**'
+      - 'Payment/**'
+      - 'ContentService/**'
+      - 'BcmService/**'
+      - 'AI/**'
+      - 'VaultService/**'
+      - 'Shared/**'
+      - 'Taz.SaaS.Contracts/**'
+
+env:
+  REGISTRY: ghcr.io
+  NAMESPACE: taz.saas
+
+jobs:
+  build-push:
+    name: Build & Push (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service:
+          - gateway
+          - identity
+          - payment
+          - content
+          - bcm
+          - llmgateway
+          - prompt
+          - knowledge
+          - toolregistry
+          - conversation
+          - agent
+          - analytics
+          - vault
+      fail-fast: false
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set image tag
+        id: tag
+        run: echo "TAG=${GITHUB_SHA::8}" >> $GITHUB_OUTPUT
+
+      - name: Login to GHCR Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.GH_USER }}
+          password: ${{ secrets.GH_TOKEN }}
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.x'
+
+      - name: Determine CSPROJ
+        id: csproj
+        run: |
+          case "${{ matrix.service }}" in
+            gateway)      echo "CSPROJ=Gateway/Taz.SaaS.ApiGateway/Taz.SaaS.ApiGateway.csproj" >> $GITHUB_OUTPUT ;;
+            identity)     echo "CSPROJ=Identity/Taz.SaaS.Identity.API/Taz.SaaS.Identity.API.csproj" >> $GITHUB_OUTPUT ;;
+            payment)      echo "CSPROJ=Payment/Taz.SaaS.Payment.API/Taz.SaaS.Payment.API.csproj" >> $GITHUB_OUTPUT ;;
+            content)      echo "CSPROJ=ContentService/Taz.SaaS.Content.Api/Taz.SaaS.Content.Api.csproj" >> $GITHUB_OUTPUT ;;
+            bcm)          echo "CSPROJ=BcmService/Taz.SaaS.Bcm.Api/Taz.SaaS.Bcm.Api.csproj" >> $GITHUB_OUTPUT ;;
+            llmgateway)   echo "CSPROJ=AI/LLMGateway/Taz.AI.LLMGateway.API/Taz.AI.LLMGateway.API.csproj" >> $GITHUB_OUTPUT ;;
+            prompt)       echo "CSPROJ=AI/Prompt/Taz.AI.Prompt.API/Taz.AI.Prompt.API.csproj" >> $GITHUB_OUTPUT ;;
+            knowledge)    echo "CSPROJ=AI/Knowledge/Taz.AI.Knowledge.API/Taz.AI.Knowledge.API.csproj" >> $GITHUB_OUTPUT ;;
+            toolregistry) echo "CSPROJ=AI/ToolRegistry/Taz.AI.ToolRegistry.API/Taz.AI.ToolRegistry.API.csproj" >> $GITHUB_OUTPUT ;;
+            conversation) echo "CSPROJ=AI/Conversation/Taz.AI.Conversation.API/Taz.AI.Conversation.API.csproj" >> $GITHUB_OUTPUT ;;
+            agent)        echo "CSPROJ=AI/Agent/Taz.AI.Agent.API/Taz.AI.Agent.API.csproj" >> $GITHUB_OUTPUT ;;
+            analytics)    echo "CSPROJ=AI/Analytics/Taz.AI.Analytics.API/Taz.AI.Analytics.API.csproj" >> $GITHUB_OUTPUT ;;
+            vault)        echo "CSPROJ=VaultService/Taz.SaaS.Vault.Api/Taz.SaaS.Vault.Api.csproj" >> $GITHUB_OUTPUT ;;
+          esac
+
+      - name: Build & Push Container
+        run: |
+          dotnet publish ${{ steps.csproj.outputs.CSPROJ }} \
+            -c Release --os linux --arch x64 \
+            /t:PublishContainer \
+            -p:ContainerRegistry=${{ env.REGISTRY }} \
+            -p:ContainerRepository=${{ env.NAMESPACE }}/${{ matrix.service }} \
+            -p:ContainerImageTag=${{ steps.tag.outputs.TAG }}
+
+  deploy:
+    name: Deploy to K3s
+    needs: build-push
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set image tag
+        id: tag
+        run: echo "TAG=${GITHUB_SHA::8}" >> $GITHUB_OUTPUT
+
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Setup kustomize
+        run: |
+          curl -s "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash
+          mv kustomize /usr/local/bin/
+
+      - name: Set kubeconfig
+        run: |
+          mkdir -p ~/.kube
+          echo "${{ secrets.KUBECONFIG_B64 }}" | base64 -d > ~/.kube/config
+          chmod 600 ~/.kube/config
+
+      - name: Update image tags & deploy
+        run: |
+          TAG="${{ steps.tag.outputs.TAG }}"
+          IMAGE_BASE="${{ env.REGISTRY }}/${{ env.NAMESPACE }}"
+          cd infra/k8s/overlays/prod
+
+          for svc in gateway identity payment content bcm llmgateway prompt knowledge toolregistry conversation agent analytics vault; do
+            kustomize edit set image ${IMAGE_BASE}/${svc}:${TAG}
+          done
+
+          kubectl apply -k .
+
+      - name: Wait for rollout
+        run: |
+          kubectl rollout status deployment -n taz-infra --timeout=120s 2>/dev/null || true
+          kubectl rollout status deployment -n taz-prod  --timeout=600s
+
+      - name: Health check
+        run: |
+          echo "Pod durumu:"
+          kubectl get pods -n taz-prod -o wide

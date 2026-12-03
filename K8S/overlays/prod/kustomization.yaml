@@ -1,0 +1,109 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+configMapGenerator:
+  - name: backend-config
+    namespace: taz-prod
+    envs: [.env.config]
+    options:
+      disableNameSuffixHash: true
+  - name: frontend-config
+    namespace: taz-prod
+    envs: [.env.config]
+    options:
+      disableNameSuffixHash: true
+  - name: vault-config
+    namespace: taz-infra
+    envs: [.env.config]
+    options:
+      disableNameSuffixHash: true
+
+secretGenerator:
+  - name: postgres-secret
+    namespace: taz-infra
+    envs: [infra.secrets.env]
+    options:
+      disableNameSuffixHash: true
+  - name: rabbitmq-secret
+    namespace: taz-infra
+    envs: [infra.secrets.env]
+    options:
+      disableNameSuffixHash: true
+  - name: minio-secret
+    namespace: taz-infra
+    envs: [infra.secrets.env]
+    options:
+      disableNameSuffixHash: true
+  - name: vault-secret
+    namespace: taz-infra
+    envs: [vault.secrets.env]
+    options:
+      disableNameSuffixHash: true
+  - name: backend-secret
+    namespace: taz-prod
+    envs: [backend.secrets.env]
+    options:
+      disableNameSuffixHash: true
+
+images:
+  - name: ghcr.io/ademirel-taztech/gateway
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/vault
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/identity
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/payment
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/content
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/bcm
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/business
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/ai.llmgateway
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/ai.prompt
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/ai.knowledge
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/ai.toolregistry
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/ai.conversation
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/ai.agent
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/ai.analytics
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/ai.connector
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/ai.connector-worker
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/ai.webscraping
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/ai.workflow
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/ai.guardrail
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/ai.embedding
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/ai.slm
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/ai.speech
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/taz-web
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/taz-app
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/taz-admin
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/taz-landing
+    newTag: latest
+  - name: ghcr.io/ademirel-taztech/taz-widget
+    newTag: latest
+
+patches:
+  - path: patches/ip-whitelist-prod.yaml
+  - path: patches/tls-letsencrypt.yaml

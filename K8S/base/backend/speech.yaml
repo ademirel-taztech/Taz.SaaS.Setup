@@ -1,0 +1,85 @@
+# Speech Service (STT/TTS) — Port 5023 (Python/FastAPI, .NET DEĞİL)
+# Diğer AI inference servislerinin (guardrail/embedding/slm) aksine gateway route'u
+# VARDIR (/api/ai/speech/**) ve Vault kullanmaz — bkz. docker-compose.apps.yml yorumu.
+# NOT: Model dosyaları docker-compose.apps.yml'de ./models/whisper-small ve ./models/piper
+# bind-mount ile gelir; Dockerfile modelleri image'a gömmüyor. Bu node'da
+# /opt/taz-saas/models/whisper-small ve /opt/taz-saas/models/piper doldurulmuş olmalı
+# (hostPath varsayımı — gerçek node yerleşimi farklıysa güncelle).
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: speech
+  namespace: taz-prod
+  labels:
+    app: speech
+    tier: ai
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: speech
+  template:
+    metadata:
+      labels:
+        app: speech
+        tier: ai
+    spec:
+      imagePullSecrets:
+        - name: ghcr-registry
+      containers:
+        - name: speech
+          image: ghcr.io/ademirel-taztech/ai.speech:latest
+          ports:
+            - containerPort: 5023
+          env:
+            - name: PIPER_MODEL_PATH
+              value: "/app/models/piper/tr_TR-dfki-medium.onnx"
+          volumeMounts:
+            - name: whisper-model
+              mountPath: /app/models/whisper-small
+              readOnly: true
+            - name: piper-model
+              mountPath: /app/models/piper
+              readOnly: true
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5023
+            initialDelaySeconds: 60
+            periodSeconds: 15
+            failureThreshold: 5
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 5023
+            initialDelaySeconds: 40
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "1Gi"
+              cpu: "1000m"
+            limits:
+              memory: "4Gi"
+              cpu: "4000m"
+      volumes:
+        - name: whisper-model
+          hostPath:
+            path: /opt/taz-saas/models/whisper-small
+            type: Directory
+        - name: piper-model
+          hostPath:
+            path: /opt/taz-saas/models/piper
+            type: Directory
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: speech
+  namespace: taz-prod
+spec:
+  selector:
+    app: speech
+  ports:
+    - port: 5023
+      targetPort: 5023
