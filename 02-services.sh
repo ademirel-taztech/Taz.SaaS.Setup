@@ -3,7 +3,7 @@
 # Taz.SaaS — 02 Backend Services (Vault → servisler → Agent → Gateway)
 # Önkoşul: 01-infra.sh (taz-saas-internal network'ü ve altyapı ayakta olmalı)
 #
-# Kullanım: ./02-services.sh [up|down|pull|ps|logs]   (varsayılan: up)
+# Kullanım: ./02-services.sh [up|down|pull|ps|logs] [docker|podman|k3s|k8s]   (varsayılan: up)
 # =============================================================================
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -16,21 +16,15 @@ ACTION="${1:-up}"
 # Başlatma sırası: vault → SERVICES → agent → gateway
 SERVICES=(identity payment content bcm llmgateway prompt knowledge toolregistry
           conversation analytics connector connector-worker webscraping business
-          workflow guardrail embedding slm speech)
+          workflow guardrail embedding slm speech platform-control-plane)
 VAULT_WAIT_SECONDS=120
 
-# ── Engine seçimi ────────────────────────────────────────────
-echo "Container engine seçin:"
-echo "  1) docker"
-echo "  2) podman"
-read -rp "Seçim [1/2]: " choice
-case "$choice" in
-  1|docker) ENGINE="docker"; COMPOSE=(docker compose) ;;
-  2|podman) ENGINE="podman"; COMPOSE=(podman-compose) ;;
-  *) echo "Geçersiz seçim: $choice"; exit 1 ;;
-esac
-command -v "$ENGINE" >/dev/null || { echo "$ENGINE bulunamadı"; exit 1; }
-[ "$ENGINE" = "podman" ] && { command -v podman-compose >/dev/null || { echo "podman-compose bulunamadı"; exit 1; }; }
+source scripts/install-runtime.sh
+select_runtime "$@"
+if [ "$ENGINE" = k3s ] || [ "$ENGINE" = k8s ]; then
+  run_kubernetes_stage 2
+  exit 0
+fi
 
 # ── Ön kontroller ────────────────────────────────────────────
 for f in "${ENV_FILES[@]}" .env.vault.sync "$COMPOSE_FILE"; do
@@ -38,14 +32,8 @@ for f in "${ENV_FILES[@]}" .env.vault.sync "$COMPOSE_FILE"; do
 done
 "$ENGINE" network inspect taz-saas-internal >/dev/null 2>&1 \
   || { echo "taz-saas-internal network'ü yok — önce ./01-infra.sh çalıştırın"; exit 1; }
-for d in models/guardrail models/slm models/embedding models/whisper-small models/piper; do
-  [ -d "$d" ] && [ -n "$(ls -A "$d" 2>/dev/null)" ] || echo "UYARI: $d boş/eksik — ilgili servis model yükleyemez"
-done
-# .NET 8+ image'ları root olmayan "app" kullanıcısıyla (uid 1654) çalışır; host'ta
-# bizim kullanıcımızla oluşan dizine yazamaz → Vault "SQLite Error 14: unable to
-# open database file" ile düşer. (Taskfile deploy-local ile aynı yaklaşım.)
-mkdir -p .data/vault .data/toolregistry-keys
-chmod 777 .data/vault .data/toolregistry-keys
+check_models
+prepare_host_dirs
 
 ENV_ARGS=()
 for f in "${ENV_FILES[@]}"; do ENV_ARGS+=(--env-file "$f"); done

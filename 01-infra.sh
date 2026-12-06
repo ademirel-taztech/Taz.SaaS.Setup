@@ -3,7 +3,7 @@
 # Taz.SaaS — 01 Infrastructure (Redis, RabbitMQ, Seq, Chrome)
 # taz-saas-internal network'ünü oluşturur — 02 ve 03'ten önce çalıştırılmalı.
 #
-# Kullanım: ./01-infra.sh [up|down|pull|ps|logs]   (varsayılan: up)
+# Kullanım: ./01-infra.sh [up|down|pull|ps|logs] [docker|podman|k3s|k8s]   (varsayılan: up)
 # =============================================================================
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -13,18 +13,12 @@ COMPOSE_FILE="docker-compose.infra.yml"
 ENV_FILES=(.env .env.infra)
 ACTION="${1:-up}"
 
-# ── Engine seçimi ────────────────────────────────────────────
-echo "Container engine seçin:"
-echo "  1) docker"
-echo "  2) podman"
-read -rp "Seçim [1/2]: " choice
-case "$choice" in
-  1|docker) ENGINE="docker"; COMPOSE=(docker compose) ;;
-  2|podman) ENGINE="podman"; COMPOSE=(podman-compose) ;;
-  *) echo "Geçersiz seçim: $choice"; exit 1 ;;
-esac
-command -v "$ENGINE" >/dev/null || { echo "$ENGINE bulunamadı"; exit 1; }
-[ "$ENGINE" = "podman" ] && { command -v podman-compose >/dev/null || { echo "podman-compose bulunamadı"; exit 1; }; }
+source scripts/install-runtime.sh
+select_runtime "$@"
+if [ "$ENGINE" = k3s ] || [ "$ENGINE" = k8s ]; then
+  run_kubernetes_stage 1
+  exit 0
+fi
 
 # ── Ön kontroller ────────────────────────────────────────────
 for f in "${ENV_FILES[@]}" "$COMPOSE_FILE"; do

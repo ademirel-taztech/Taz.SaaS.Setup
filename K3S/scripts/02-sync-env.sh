@@ -1,71 +1,43 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
 SETUP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-K8S_ROOT="$SETUP_ROOT/K8S"
-PROD_ROOT="$K8S_ROOT/overlays/prod"
+DEPLOY_ENV="${DEPLOY_ENV:-prod}"
+case "$DEPLOY_ENV" in dev|prod) ;; *) echo "DEPLOY_ENV dev veya prod olmalı" >&2; exit 1 ;; esac
 REGISTRY="${REGISTRY:-ghcr.io}"
-NAMESPACE="${NAMESPACE:-ademirel-taztech}"
+[ "$REGISTRY" = ghcr.io ] || { echo "REGISTRY=ghcr.io gerekli" >&2; exit 1; }
 
-[ "$REGISTRY" = "ghcr.io" ] || { echo "Bu paket GitHub Container Registry kullanır: REGISTRY=ghcr.io" >&2; exit 1; }
-[ -n "${GH_USER:-}" ] || { echo "GH_USER gerekli" >&2; exit 1; }
-[ -n "${GH_TOKEN:-}" ] || { echo "GH_TOKEN gerekli" >&2; exit 1; }
+python3 "$SETUP_ROOT/scripts/prepare-k8s-env.py" "$SETUP_ROOT" "$DEPLOY_ENV"
+kubectl apply -f "$SETUP_ROOT/K8S/base/namespaces.yaml"
 
-for f in \
-  "$SETUP_ROOT/.env" \
-  "$SETUP_ROOT/.env.infra" \
-  "$SETUP_ROOT/.env.services" \
-  "$SETUP_ROOT/.env.web" \
-  "$SETUP_ROOT/.env.vault.sync" \
-  "$PROD_ROOT/.env.config" \
-  "$PROD_ROOT/.env.secrets.example"; do
-  [ -f "$f" ] || { echo "Eksik env kaynağı: $f" >&2; exit 1; }
-done
+registry_secret_missing() {
+  local namespace
+  for namespace in taz-infra taz-prod; do
+    kubectl get secret ghcr-registry -n "$namespace" >/dev/null 2>&1 || return 0
+  done
+  return 1
+}
 
-# Kustomize envGenerator dosyalarını sunucu üzerinde üretir. Değerler stdout'a
-# yazılmaz ve dosyalar 0600 olur. .env.vault.sync yalnızca Vault Secret'ına girer;
-# backend-secret'e kopyalanmaz.
-umask 077
-CONFIG_TMP="$(mktemp "$PROD_ROOT/.env.config.XXXXXX")"
-trap 'rm -f "$CONFIG_TMP"' EXIT
-awk -F= '/^[A-Za-z_][A-Za-z0-9_]*=/{key=$1; value=substr($0, index($0, "=") + 1); values[key]=value} END {for (key in values) print key "=" values[key]}' \
-  "$SETUP_ROOT/.env" "$SETUP_ROOT/.env.web" "$PROD_ROOT/.env.config" | sort > "$CONFIG_TMP"
-mv "$CONFIG_TMP" "$PROD_ROOT/.env.config"
-trap - EXIT
-
-awk -F= '/^[A-Za-z_][A-Za-z0-9_]*=/{key=$1; value=substr($0, index($0, "=") + 1); values[key]=value} END {for (key in values) print key "=" values[key]}' \
-  "$SETUP_ROOT/.env.infra" | sort > "$PROD_ROOT/infra.secrets.env"
-awk -F= '/^[A-Za-z_][A-Za-z0-9_]*=/{key=$1; value=substr($0, index($0, "=") + 1); values[key]=value} END {for (key in values) print key "=" values[key]}' \
-  "$SETUP_ROOT/.env.services" "$SETUP_ROOT/.env.vault.sync" | sort > "$PROD_ROOT/vault.secrets.env"
-awk -F= '/^[A-Za-z_][A-Za-z0-9_]*=/{key=$1; value=substr($0, index($0, "=") + 1); values[key]=value} END {for (key in values) print key "=" values[key]}' \
-  "$SETUP_ROOT/.env.services" | sort > "$PROD_ROOT/backend.secrets.env"
-
-if grep -q 'CHANGE_ME' "$PROD_ROOT"/*.secrets.env; then
-  echo "Secret dosyalarında CHANGE_ME değeri var; production deploy durduruldu." >&2
-  exit 1
+# İlk kurulumda registry secret'ı yoksa GHCR bilgileri sorulur; token diske yazılmaz.
+if { [ -z "${GH_USER:-}" ] || [ -z "${GH_TOKEN:-}" ]; } && [ -t 0 ] && registry_secret_missing; then
+  read -rp "GHCR kullanıcı adı [${GH_USER:-}]: " answer
+  GH_USER="${answer:-${GH_USER:-}}"
+  read -rsp "GHCR token (read:packages, ekrana yazılmaz): " GH_TOKEN
+  echo
 fi
 
-while IFS='=' read -r key _; do
-  case "$key" in
-    ''|'#'*) continue ;;
-  esac
-  grep -q "^${key}=" "$PROD_ROOT/vault.secrets.env" "$PROD_ROOT/backend.secrets.env" "$PROD_ROOT/infra.secrets.env" || {
-    echo "Eksik secret key: $key" >&2
-    exit 1
-  }
-done < <(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' "$PROD_ROOT/.env.secrets.example")
-
-kubectl create secret docker-registry ghcr-registry \
-  --docker-server=ghcr.io \
-  --docker-username="$GH_USER" \
-  --docker-password="$GH_TOKEN" \
-  -n taz-infra --dry-run=client -o yaml | kubectl apply -f -
-kubectl create secret docker-registry ghcr-registry \
-  --docker-server=ghcr.io \
-  --docker-username="$GH_USER" \
-  --docker-password="$GH_TOKEN" \
-  -n taz-prod --dry-run=client -o yaml | kubectl apply -f -
-
-echo "GHCR imagePullSecret hazır."
-echo "Env kaynakları birleştirildi; gerçek değerler stdout'a yazdırılmadı."
-echo "Registry: $REGISTRY/$NAMESPACE"
+if [ -n "${GH_USER:-}" ] && [ -n "${GH_TOKEN:-}" ]; then
+  for namespace in taz-infra taz-prod; do
+    kubectl create secret docker-registry ghcr-registry \
+      --docker-server="$REGISTRY" --docker-username="$GH_USER" \
+      --docker-password="$GH_TOKEN" -n "$namespace" \
+      --dry-run=client -o yaml | kubectl apply -f -
+  done
+else
+  for namespace in taz-infra taz-prod; do
+    kubectl get secret ghcr-registry -n "$namespace" >/dev/null || {
+      echo "İlk kurulumda GH_USER ve GH_TOKEN gerekli ($namespace/ghcr-registry)." >&2
+      exit 1
+    }
+  done
+fi
+echo "Namespace, registry secret ve Vault senkronizasyon kaynakları hazır."
