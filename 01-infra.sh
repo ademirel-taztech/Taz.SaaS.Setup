@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Taz.SaaS — 01 Infrastructure (PostgreSQL, Redis, RabbitMQ, MinIO, Seq, Chrome)
+# Taz.SaaS — 01 Infrastructure (Redis, RabbitMQ, Seq, Chrome)
 # taz-saas-internal network'ünü oluşturur — 02 ve 03'ten önce çalıştırılmalı.
 #
 # Kullanım: ./01-infra.sh [up|down|pull|ps|logs]   (varsayılan: up)
@@ -27,18 +27,9 @@ command -v "$ENGINE" >/dev/null || { echo "$ENGINE bulunamadı"; exit 1; }
 [ "$ENGINE" = "podman" ] && { command -v podman-compose >/dev/null || { echo "podman-compose bulunamadı"; exit 1; }; }
 
 # ── Ön kontroller ────────────────────────────────────────────
-# Dosya eksikken bir kez `up` yapıldıysa podman bind-mount için aynı isimde
-# BOŞ DİZİN oluşturur; ls'de "var" görünür ama dosya değildir (postgres 126 ile çıkar).
-INIT_SCRIPT="scripts/init-postgres.sh"
-if [ -d "$INIT_SCRIPT" ]; then
-  echo "$INIT_SCRIPT bir DİZİN (dosya değil) — önceki bir mount denemesinde oluşmuş."
-  echo "Düzeltme: rm -rf $INIT_SCRIPT  ve dosyayı yeniden kopyalayın."
-  exit 1
-fi
-for f in "${ENV_FILES[@]}" "$COMPOSE_FILE" "$INIT_SCRIPT"; do
+for f in "${ENV_FILES[@]}" "$COMPOSE_FILE"; do
   [ -f "$f" ] || { echo "Eksik dosya: $PWD/$f"; exit 1; }
 done
-chmod +x "$INIT_SCRIPT"
 
 ENV_ARGS=()
 for f in "${ENV_FILES[@]}"; do ENV_ARGS+=(--env-file "$f"); done

@@ -100,9 +100,7 @@ kubectl apply -k "${OVERLAY_DIR}"
 # ── Infra hazır olmasını bekle ────────────────────────────────
 echo ""
 echo "⏳ Infra servisleri bekleniyor..."
-echo "   (PostgreSQL → Redis/RabbitMQ/MinIO/Seq → Vault)"
-kubectl wait --for=condition=ready pod -l app=postgres  -n taz-infra --timeout=180s 2>/dev/null || \
-  echo "  ⚠️  postgres pod timeout — devam ediliyor..."
+echo "   (Redis/RabbitMQ/Seq → Vault)"
 kubectl wait --for=condition=ready pod -l app=redis     -n taz-infra --timeout=120s 2>/dev/null || true
 kubectl wait --for=condition=ready pod -l app=rabbitmq  -n taz-infra --timeout=120s 2>/dev/null || true
 kubectl wait --for=condition=ready pod -l app=vault     -n taz-infra --timeout=120s 2>/dev/null || \

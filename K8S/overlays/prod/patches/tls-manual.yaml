@@ -70,6 +70,5 @@ spec:
     - hosts:
         - vault.taztech.tr
         - logs.taztech.tr
-        - storage.taztech.tr
         - mq.taztech.tr
       secretName: taz-tls-infra

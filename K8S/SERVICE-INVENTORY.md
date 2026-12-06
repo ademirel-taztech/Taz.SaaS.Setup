@@ -4,7 +4,7 @@ Compose kaynakları ile Kubernetes karşılaştırmasında hedeflenen tam servis
 
 | Katman | Servisler |
 |---|---|
-| Infra | postgres/pgvector, redis, rabbitmq delayed, minio, seq, chrome/CDP, vault |
+| Infra | redis, rabbitmq delayed, seq, chrome/CDP, vault |
 | Backend | gateway, identity, payment, content, bcm, llmgateway, prompt, knowledge, toolregistry, conversation, agent, workflow, connector, connector-worker, webscraping, guardrail, slm, embedding, speech, analytics, business |
 | Frontend | web, app, admin, taz-landing, widget |
 

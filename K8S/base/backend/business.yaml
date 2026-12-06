@@ -1,5 +1,5 @@
 # Business Service — Port 5006
-# Deps: postgres + vault
+# Deps: host PostgreSQL + vault
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -23,9 +23,6 @@ spec:
       imagePullSecrets:
         - name: ghcr-registry
       initContainers:
-        - name: wait-postgres
-          image: busybox:1.36
-          command: ["sh", "-c", "until nc -z postgres.taz-infra.svc.cluster.local 5432; do sleep 3; done"]
         - name: wait-vault
           image: busybox:1.36
           command: ["sh", "-c", "until wget -qO- http://vault.taz-infra.svc.cluster.local:5001/health >/dev/null 2>&1; do sleep 5; done"]

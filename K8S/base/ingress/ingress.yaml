@@ -14,7 +14,6 @@
 #   api.taztech.tr              → API Gateway
 #   vault.taztech.tr            → Vault (internal-only)
 #   logs.taztech.tr             → Seq UI (internal-only)
-#   storage.taztech.tr          → MinIO Console (internal-only)
 #   mq.taztech.tr               → RabbitMQ Management (internal-only)
 # =============================================================
 
@@ -146,16 +145,6 @@ spec:
                 name: seq
                 port:
                   number: 80
-    - host: storage.taztech.tr
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: minio
-                port:
-                  number: 9001
     - host: mq.taztech.tr
       http:
         paths:

@@ -1,6 +1,6 @@
 # =============================================================
 # Traefik IP Whitelist Middleware
-# Internal servisler (vault, seq, minio, rabbitmq) bu middleware
+# Internal servisler (vault, seq, rabbitmq) bu middleware
 # ile korunur. Overlay'lerde izin verilen IP'ler override edilir.
 # =============================================================
 ---

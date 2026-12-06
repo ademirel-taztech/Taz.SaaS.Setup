@@ -1,5 +1,7 @@
 # Taz.SaaS — Tek Master K3s Kurulum Paketi
 
+PostgreSQL (pgvector) ve RustFS host üzerinde çalışır. Podlardan erişilebilen host DNS/IP adresini `CONNECTIONSTRINGS__DEFAULTCONNECTION` ve `S3__ENDPOINT` içinde kullanın (5432 ve 9100). Docker Desktop için `host.docker.internal` kullanılabilir. Linux üzerinde yalnızca loopback dinleyen servislere erişim için özel ağ arayüzünde bir TCP yönlendirmesi gerekir. RustFS konsolu host üzerinde `127.0.0.1:9101` adresindedir.
+
 Bu dizin, tek master/tek node K3s sunucusunda Taz.SaaS.Setup içindeki
 infra + backend + frontend bileşenlerini çalıştırmak için operasyon paketidir.
 
@@ -11,7 +13,7 @@ K3s ve genel Kubernetes kaynakları servis listesi açısından ayrışmaz.
 
 ## Compose → Kubernetes kapsamı
 
-Altyapı: PostgreSQL/pgvector, Redis, RabbitMQ delayed, MinIO, Seq, Chrome/CDP
+Altyapı: Redis, RabbitMQ delayed, Seq, Chrome/CDP
 ve Vault.
 
 Backend: Gateway, Identity, Payment, Content, BCM, LLM Gateway, Prompt,

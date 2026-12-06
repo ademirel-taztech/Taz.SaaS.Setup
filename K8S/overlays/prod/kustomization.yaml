@@ -22,17 +22,7 @@ configMapGenerator:
       disableNameSuffixHash: true
 
 secretGenerator:
-  - name: postgres-secret
-    namespace: taz-infra
-    envs: [infra.secrets.env]
-    options:
-      disableNameSuffixHash: true
   - name: rabbitmq-secret
-    namespace: taz-infra
-    envs: [infra.secrets.env]
-    options:
-      disableNameSuffixHash: true
-  - name: minio-secret
     namespace: taz-infra
     envs: [infra.secrets.env]
     options:
