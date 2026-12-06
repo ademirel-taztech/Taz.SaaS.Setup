@@ -2,7 +2,7 @@
 # Taz.SaaS — Applications Compose
 #
 # Tüm mikroservisler ve Gateway.
-# Altyapı servisleri (postgres, redis vb.) docker-compose.infra.yml'dedir.
+# Redis ve RabbitMQ infra compose'da, PostgreSQL ve RustFS (S3 API 9100) host'ta çalışır.
 #
 # Network: taz-saas-internal — infra compose tarafından oluşturulur (external)
 #
@@ -26,10 +26,16 @@
 # =============================================================
 name: Taz.SaaS Applications.BE
 
+x-host-access: &host-access
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+
 services:
   # ─── Vault Service ────────────────────────────────────────
   vault-service:
+    <<: *host-access
     image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/vault:${IMAGE_TAG:-latest}
+    # Host PostgreSQL connection and RustFS S3__ENDPOINT, S3__ACCESSKEY, S3__SECRETKEY.
     env_file:
       - .env.vault.sync
     restart: unless-stopped
@@ -51,6 +57,7 @@ services:
 
   # ─── API Gateway ──────────────────────────────────────────
   gateway:
+    <<: *host-access
     image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/gateway:${IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
@@ -74,6 +81,7 @@ services:
 
   # ─── Identity Service ─────────────────────────────────────
   identity:
+    <<: *host-access
     image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/identity:${IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
@@ -93,6 +101,7 @@ services:
 
   # ─── Payment Service ──────────────────────────────────────
   payment:
+    <<: *host-access
     image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/payment:${IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
@@ -109,6 +118,7 @@ services:
 
   # ─── Content Service ──────────────────────────────────────
   content:
+    <<: *host-access
     image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/content:${IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
@@ -132,6 +142,7 @@ services:
 
   # ─── BCM Service ──────────────────────────────────────────
   bcm:
+    <<: *host-access
     image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/bcm:${IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
@@ -150,6 +161,7 @@ services:
 
   # ─── LLM Gateway ──────────────────────────────────────────
   llmgateway:
+    <<: *host-access
     image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/ai.llmgateway:${IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
@@ -168,6 +180,7 @@ services:
 
   # ─── Prompt Service ───────────────────────────────────────
   prompt:
+    <<: *host-access
     image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/ai.prompt:${IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
@@ -188,6 +201,7 @@ services:
 
   # ─── Knowledge Service ────────────────────────────────────
   knowledge:
+    <<: *host-access
     image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/ai.knowledge:${IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
@@ -208,6 +222,7 @@ services:
 
   # ─── ToolRegistry Service ─────────────────────────────────
   toolregistry:
+    <<: *host-access
     image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/ai.toolregistry:${IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
@@ -228,6 +243,7 @@ services:
 
   # ─── Conversation Service ─────────────────────────────────
   conversation:
+    <<: *host-access
     image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/ai.conversation:${IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
@@ -248,6 +264,7 @@ services:
 
   # ─── Agent Service ────────────────────────────────────────
   agent:
+    <<: *host-access
     image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/ai.agent:${IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
@@ -272,6 +289,7 @@ services:
 
   # ─── Workflow Service ──────────────────────────────────────
   workflow:
+    <<: *host-access
     image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/ai.workflow:${IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
@@ -297,6 +315,7 @@ services:
 
   # ─── Connector API ───────────────────────────────────────
   connector:
+    <<: *host-access
     image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/ai.connector:${IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
@@ -320,6 +339,7 @@ services:
 
   # ─── Connector Worker ────────────────────────────────────
   connector-worker:
+    <<: *host-access
     image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/ai.connector-worker:${IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
@@ -334,6 +354,7 @@ services:
 
   # ─── WebScraping Service ──────────────────────────────────
   webscraping:
+    <<: *host-access
     image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/ai.webscraping:${IMAGE_TAG:-latest}
     restart: unless-stopped
     shm_size: "1gb"
@@ -359,6 +380,7 @@ services:
   # ─── GuardRail Service ─────────────────────────────────────
   # Cluster-içi inference servisi; gateway route'u YOKTUR, sadece /internal çağrıları alır.
   guardrail:
+    <<: *host-access
     image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/ai.guardrail:${IMAGE_TAG:-latest}
     restart: unless-stopped
     # Ayarlanabilir limitler:
@@ -388,6 +410,7 @@ services:
   # ─── Slm Service ───────────────────────────────────────────
   # Cluster-içi inference servisi; gateway route'u YOKTUR, sadece /internal çağrıları alır.
   slm:
+    <<: *host-access
     image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/ai.slm:${IMAGE_TAG:-latest}
     restart: unless-stopped
     # Ayarlanabilir limitler:
@@ -417,6 +440,7 @@ services:
   # ─── Embedding Service ─────────────────────────────────────
   # Cluster-içi inference servisi; gateway route'u YOKTUR, sadece /internal çağrıları alır.
   embedding:
+    <<: *host-access
     image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/ai.embedding:${IMAGE_TAG:-latest}
     restart: unless-stopped
     # Ayarlanabilir limitler:
@@ -448,6 +472,7 @@ services:
   # servislerinin (guardrail/embedding/slm) aksine gateway route'u VARDIR
   # (/api/ai/speech/** — mobil/web istemciler doğrudan kullanır).
   speech:
+    <<: *host-access
     image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/ai.speech:${IMAGE_TAG:-latest}
     restart: unless-stopped
     # Ayarlanabilir limitler:
@@ -475,6 +500,7 @@ services:
 
   # ─── Analytics Service ────────────────────────────────────
   analytics:
+    <<: *host-access
     image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/ai.analytics:${IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
@@ -493,6 +519,7 @@ services:
 
   # ─── Business Service ───────────────────────────────────────
   business:
+    <<: *host-access
     image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/business:${IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:

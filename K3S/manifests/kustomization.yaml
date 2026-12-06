@@ -6,10 +6,8 @@ resources:
   - namespaces.yaml
 
   # ── Infra (taz-infra namespace) ─────────────────────────────
-  - infra/postgres.yaml
   - infra/redis.yaml
   - infra/rabbitmq.yaml
-  - infra/minio.yaml
   - infra/seq.yaml
   - infra/vault.yaml
 

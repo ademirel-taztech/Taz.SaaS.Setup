@@ -6,7 +6,7 @@ Gerçek değerler bu dosyaya yazılmaz. Deployment sırasında güvenli env kayn
 | Kaynak | Kullanım | Kubernetes karşılığı |
 |---|---|---|
 | `Taz.SaaS.Setup/.env` | ortak image/tag/build ayarları | ConfigMap/deployment değişkeni |
-| `Taz.SaaS.Setup/.env.infra` | PostgreSQL/RabbitMQ/MinIO/Seq ayarları | infra Secret + ConfigMap |
+| `Taz.SaaS.Setup/.env.infra` | RabbitMQ/Seq ayarları | infra Secret + ConfigMap |
 | `Taz.SaaS.Setup/.env.services` | Vault ve inference ayarları | backend Secret/ConfigMap |
 | `Taz.SaaS.Setup/.env.web` | frontend runtime ayarları | frontend ConfigMap |
 | `Taz.SaaS.Setup/.env.vault.sync` | Vault bootstrap ve secret senkronizasyonu | vault Secret; uygulama env'ine doğrudan verilmez |
@@ -16,7 +16,7 @@ Gerçek değerler bu dosyaya yazılmaz. Deployment sırasında güvenli env kayn
 
 Secret üretim dosyaları overlay altında ayrı tutulur:
 
-- `infra.secrets.env`: PostgreSQL, RabbitMQ, MinIO ve Seq altyapı secret'ları
+- `infra.secrets.env`: RabbitMQ ve Seq altyapı secret'ları
 - `vault.secrets.env`: Vault bootstrap ve `.env.vault.sync` değerleri
 - `backend.secrets.env`: backend'in doğrudan ihtiyaç duyduğu Vault erişim ayarları
 

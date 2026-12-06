@@ -1,11 +1,13 @@
 # Taz.SaaS — Kubernetes Kurulum Rehberi
 
+PostgreSQL (pgvector) ve RustFS host üzerinde çalışır. Podlardan erişilebilen host DNS/IP adresini `CONNECTIONSTRINGS__DEFAULTCONNECTION` ve `S3__ENDPOINT` içinde kullanın (5432 ve 9100). Docker Desktop için `host.docker.internal` kullanılabilir. Linux üzerinde yalnızca loopback dinleyen servislere erişim için özel ağ arayüzünde bir TCP yönlendirmesi gerekir. RustFS konsolu host üzerinde `127.0.0.1:9101` adresindedir.
+
 ## Genel Bakış
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │  taz-infra namespace                                         │
-│  postgres → redis + rabbitmq + minio + seq → vault          │
+│  redis + rabbitmq + seq → vault          │
 ├──────────────────────────────────────────────────────────────┤
 │  taz-prod namespace                                          │
 │  llmgateway →                                               │
@@ -27,7 +29,6 @@
 - `widget.taztech.tr` → fe-widget (port 3004)
 - `vault.taztech.tr` → vault (port 5001) ⚠️ IP whitelist
 - `logs.taztech.tr` → seq (port 80) ⚠️ IP whitelist
-- `storage.taztech.tr` → minio console (port 9001) ⚠️ IP whitelist
 - `mq.taztech.tr` → rabbitmq management (port 15672) ⚠️ IP whitelist
 
 ---
@@ -212,10 +213,8 @@ infra/k8s/
 │   ├── namespaces.yaml            # taz-infra + taz-prod
 │   ├── kustomization.yaml         # Tüm kaynakları listeler
 │   ├── infra/                     # taz-infra namespace servisleri
-│   │   ├── postgres.yaml          # PostgreSQL 17 + pgvector
 │   │   ├── redis.yaml             # Redis 7
 │   │   ├── rabbitmq.yaml          # RabbitMQ 3.13 + delayed plugin
-│   │   ├── minio.yaml             # MinIO object storage
 │   │   ├── seq.yaml               # Seq log aggregation
 │   │   └── vault.yaml             # Vault config service
 │   ├── backend/                   # taz-prod namespace — .NET servisleri
@@ -280,9 +279,7 @@ amaçlı burada duruyor, silinip silinmeyeceği `.taa/backlog.md`'de takip edili
 
 | Secret Name | Namespace | İçerik |
 |------------|-----------|--------|
-| `postgres-secret` | taz-infra | POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB |
 | `rabbitmq-secret` | taz-infra | RABBITMQ_DEFAULT_USER, RABBITMQ_DEFAULT_PASS |
-| `minio-secret` | taz-infra | MINIO_ROOT_USER, MINIO_ROOT_PASSWORD |
 | `vault-secret` | taz-infra | Vault credentials + seeded secret değerleri |
 | `backend-secret` | taz-prod | VAULT_INTERNAL_API_KEY + backend sensitive config |
 
@@ -306,15 +303,15 @@ gpg overlays/prod/.env.secrets.gpg
 initContainer'lar sayesinde K8s boot sırası otomatik yönetilir:
 
 ```
-1. postgres (StatefulSet — en önce)
+1. Host PostgreSQL ve RustFS bağlantıları hazır olmalı
        ↓
-2. redis + rabbitmq + minio + seq (paralel)
+2. redis + rabbitmq + seq (paralel)
        ↓
 3. vault (redis hazır olmasını bekler)
        ↓
-4. llmgateway (postgres + rabbitmq + vault bekler)
+4. llmgateway (rabbitmq + vault bekler)
        ↓
-5. identity + payment + content + bcm (postgres/redis + vault bekler)
+5. identity + payment + content + bcm (vault ve ilgili servisler için redis bekler)
    prompt + knowledge + toolregistry + conversation + analytics (llmgateway + vault bekler)
        ↓
 6. agent (tüm AI servisleri bekler)
@@ -407,8 +404,8 @@ cat ~/.kube/taz-k3s.yaml | base64 | tr -d '\n'
 
 ### Disk kullanımı
 ```bash
-kubectl exec -it deployment/minio -n taz-infra -- du -sh /data
-kubectl exec -it -l app=postgres -n taz-infra -- psql -U ademirel -c "\l+"
+mc du rustfs/
+psql -h "$PGHOST" -U ademirel -c "\l+"
 ```
 
 ### Log temizleme (Seq)
@@ -418,14 +415,13 @@ Seq logları `seq-data` PVC'de tutulur. Seq UI'dan (logs.taztech.tr) retention p
 
 **PostgreSQL:**
 ```bash
-kubectl exec -it -l app=postgres -n taz-infra -- \
-  pg_dump -U ademirel TazSaaS > backup_$(date +%Y%m%d).sql
+pg_dump -h "$PGHOST" -U ademirel TazSaaS > backup_$(date +%Y%m%d).sql
 ```
 
-**MinIO:**
+**RustFS:**
 ```bash
 # mc (MinIO Client) ile:
-mc mirror minio/tenant backup/tenant/
+mc mirror rustfs/tenant backup/tenant/
 ```
 
 **Vault:**

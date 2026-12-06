@@ -1,5 +1,5 @@
 # Knowledge Service — Port 5013
-# Deps: llmgateway + minio + rabbitmq + vault
+# Deps: llmgateway + host RustFS + rabbitmq + vault
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -26,9 +26,6 @@ spec:
         - name: wait-llmgateway
           image: busybox:1.36
           command: ["sh", "-c", "until wget -qO- http://llmgateway.taz-prod.svc.cluster.local:5011/health >/dev/null 2>&1; do echo 'LLMGateway bekleniyor...'; sleep 5; done"]
-        - name: wait-minio
-          image: busybox:1.36
-          command: ["sh", "-c", "until nc -z minio.taz-infra.svc.cluster.local 9000; do sleep 3; done"]
         - name: wait-vault
           image: busybox:1.36
           command: ["sh", "-c", "until wget -qO- http://vault.taz-infra.svc.cluster.local:5001/health >/dev/null 2>&1; do sleep 5; done"]

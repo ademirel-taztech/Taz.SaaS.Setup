@@ -1,5 +1,5 @@
 # LLM Gateway — Port 5011 (taz-prod namespace)
-# Deps: postgres + redis + rabbitmq + vault
+# Deps: host PostgreSQL + redis + rabbitmq + vault
 # NOT: vault servisi 5001 kullanır (taz-infra namespace)
 ---
 apiVersion: apps/v1
@@ -24,9 +24,6 @@ spec:
       imagePullSecrets:
         - name: ghcr-registry
       initContainers:
-        - name: wait-postgres
-          image: busybox:1.36
-          command: ["sh", "-c", "until nc -z postgres.taz-infra.svc.cluster.local 5432; do sleep 3; done"]
         - name: wait-rabbitmq
           image: busybox:1.36
           command: ["sh", "-c", "until nc -z rabbitmq.taz-infra.svc.cluster.local 5672; do sleep 3; done"]

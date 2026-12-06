@@ -1,7 +1,7 @@
 # =============================================================================
 # Taz.SaaS — Infrastructure Compose
 # =============================================================================
-# Services: PostgreSQL, Redis, RabbitMQ, MinIO, Seq, Chrome (CDP)
+# Services: Redis, RabbitMQ, Seq, Chrome (PostgreSQL and RustFS run on the host)
 # Networks:
 #   - taz-saas-internal (created here; apps compose uses it as external)
 #
@@ -11,38 +11,11 @@
 # =============================================================================
 
 services:
-  # ─── PostgreSQL ───────────────────────────────────────────
-  postgres:
-    image: docker.io/pgvector/pgvector:pg17
-    env_file:
-      - .env
-      - .env.vault.sync
-    container_name: taz-postgres
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      POSTGRES_DB: ${POSTGRES_DB:-TazSaaS}
-      POSTGRES_MULTIPLE_DATABASES: TazSaaS
-    volumes:
-      - taz-postgres-data:/var/lib/postgresql/data
-      - ./scripts/init-postgres.sh:/docker-entrypoint-initdb.d/init-postgres.sh:ro
-    ports:
-      - "5432:5432"
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-    networks:
-      - taz-saas-internal
-
   # ─── Redis ────────────────────────────────────────────────
   redis:
     image: docker.io/library/redis:7-alpine
     env_file:
       - .env
-      - .env.vault.sync
     container_name: taz-redis
     restart: unless-stopped
     command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy noeviction
@@ -63,7 +36,6 @@ services:
     image: ghcr.io/ademirel-taztech/rabbitmq:3.13-delayed
     env_file:
       - .env
-      - .env.vault.sync
     build:
       context: .
       dockerfile: docker/rabbitmq-delayed/Dockerfile
@@ -87,31 +59,6 @@ services:
     networks:
       - taz-saas-internal
 
-  # ─── MinIO (S3-compatible object storage) ─────────────────
-  minio:
-    image: docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z
-    env_file:
-      - .env
-      - .env.vault.sync
-    container_name: taz-minio
-    restart: unless-stopped
-    environment:
-      MINIO_ROOT_USER: ${MINIO__ACCESSKEY:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${MINIO__SECRETKEY:-minioadmin}
-    command: server /data --console-address ":9001"
-    volumes:
-      - taz-minio-data:/data
-    ports:
-      - "9000:9000"
-      - "9001:9001"
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-    networks:
-      - taz-saas-internal
-
   # ─── Seq (Structured Logging) ──────────────────────────────
   # UI: http://localhost:8081
   # Ingestion endpoint: http://taz-seq:5341
@@ -119,7 +66,6 @@ services:
     image: docker.io/datalust/seq:latest
     env_file:
       - .env
-      - .env.vault.sync
     container_name: taz-seq
     restart: unless-stopped
     environment:
@@ -159,10 +105,8 @@ services:
         aliases:
           - chrome
 volumes:
-  taz-postgres-data:
   taz-redis-data:
   taz-rabbitmq-data:
-  taz-minio-data:
   taz-seq-data:
 
 networks:
