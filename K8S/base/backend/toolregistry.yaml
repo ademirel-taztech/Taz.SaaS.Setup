@@ -1,5 +1,6 @@
 # ToolRegistry Service — Port 5014
 # Deps: host PostgreSQL + redis + vault
+# Host dizini: /opt/taz-saas/.data/toolregistry-keys (kurulumda Setup dizinine çevrilir)
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -20,6 +21,10 @@ spec:
         app: toolregistry
         tier: ai
     spec:
+      # Host'taki Setup dizinindeki models/ ve .data/ yalnızca bu node'da var;
+      # etiketi kurulum betiği koyar (scripts/install-runtime.sh → label_data_node).
+      nodeSelector:
+        taz.saas/host-data: "true"
       imagePullSecrets:
         - name: ghcr-registry
       initContainers:
@@ -60,6 +65,16 @@ spec:
             limits:
               memory: "512Mi"
               cpu: "500m"
+          volumeMounts:
+            # DataProtection anahtarları (SavedDbConnection şifrelemesi). Kalıcı olmazsa
+            # her pod yeniden başlangıcında kayıtlı bağlantılar çözülemez hale gelir.
+            - name: data-protection-keys
+              mountPath: /app/data-protection-keys
+      volumes:
+        - name: data-protection-keys
+          hostPath:
+            path: /opt/taz-saas/.data/toolregistry-keys
+            type: Directory
 ---
 apiVersion: v1
 kind: Service

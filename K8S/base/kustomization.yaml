@@ -34,6 +34,7 @@ resources:
   - backend/agent.yaml
   - backend/connector.yaml
   - backend/workflow.yaml
+  - backend/platform-control-plane.yaml
   - backend/gateway.yaml
 
   # ── Frontend (taz-prod namespace) ───────────────────────────

@@ -384,16 +384,19 @@ services:
     image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/ai.guardrail:${IMAGE_TAG:-latest}
     restart: unless-stopped
     # Ayarlanabilir limitler:
-    #   GUARDRAIL_CPUS=2
-    #   GUARDRAIL_MEMORY_LIMIT=2g
-    cpus: ${GUARDRAIL_CPUS:-2}
-    mem_limit: ${GUARDRAIL_MEMORY_LIMIT:-2g}
+    #   GUARDRAIL_CPUS=4
+    #   GUARDRAIL_MEMORY_LIMIT=4g
+    cpus: ${GUARDRAIL_CPUS:-4}
+    mem_limit: ${GUARDRAIL_MEMORY_LIMIT:-4g}
     environment:
       Vault__ServiceUrl: ${VAULT_SERVICE_URL:-http://vault-service:5001}
       Vault__InternalApiKey: ${VAULT_INTERNAL_API_KEY}
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
     volumes:
       - ./models/guardrail:/models/guardrail:ro
+      # Layer 1.5 topic-drift embedding modeli models/embedding/ altında durur
+      # (GuardRail'in kendi kopyası); Backend docker-compose.apps.yml ile aynı.
+      - ./models/embedding/guardrail-topic-v1:/models/embedding/guardrail-topic-v1:ro
     healthcheck:
       test: ["CMD-SHELL", "bash -ec 'exec 3<>/dev/tcp/127.0.0.1/5020; printf \"GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n\" >&3; grep -q \"200 OK\" <&3'"]
       interval: 30s
@@ -422,6 +425,14 @@ services:
       Vault__ServiceUrl: ${VAULT_SERVICE_URL:-http://vault-service:5001}
       Vault__InternalApiKey: ${VAULT_INTERNAL_API_KEY}
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      OMP_NUM_THREADS: ${SLM_OMP_NUM_THREADS:-2}
+      DOTNET_PROCESSOR_COUNT: ${SLM_DOTNET_PROCESSOR_COUNT:-2}
+      Inference__ModelBasePath: /models/slm
+      Inference__ActiveModelVersion: ${SLM_MODEL_VERSION:-v2}
+      Inference__MaxConcurrency: ${SLM_MAX_CONCURRENCY:-2}
+      Inference__QueueTimeoutMs: ${SLM_QUEUE_TIMEOUT_MS:-5000}
+      Inference__IntraOpThreads: ${SLM_INTRA_OP_THREADS:-2}
+      Inference__InterOpThreads: ${SLM_INTER_OP_THREADS:-1}
     volumes:
       - ./models/slm:/models/slm:ro
     healthcheck:
@@ -445,9 +456,9 @@ services:
     restart: unless-stopped
     # Ayarlanabilir limitler:
     #   EMBEDDING_CPUS=2
-    #   EMBEDDING_MEMORY_LIMIT=3g
+    #   EMBEDDING_MEMORY_LIMIT=6g
     cpus: ${EMBEDDING_CPUS:-2}
-    mem_limit: ${EMBEDDING_MEMORY_LIMIT:-3g}
+    mem_limit: ${EMBEDDING_MEMORY_LIMIT:-6g}
     environment:
       Vault__ServiceUrl: ${VAULT_SERVICE_URL:-http://vault-service:5001}
       Vault__InternalApiKey: ${VAULT_INTERNAL_API_KEY}
@@ -516,6 +527,45 @@ services:
       taz-saas-internal:
         aliases:
           - analytics-service
+
+  # ─── Platform Control Plane ────────────────────────────────
+  platform-control-plane:
+    <<: *host-access
+    image: ${NAMESPACE:-ghcr.io/ademirel-taztech}/ai.platform-control-plane:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      SessionCutoff__Enabled: ${SESSION_CUTOFF_ENABLED:-true}
+      SessionCutoff__SensitiveFailureMode: ${SESSION_CUTOFF_SENSITIVE_FAILURE_MODE:-Closed}
+      SessionCutoff__TtlHours: ${SESSION_CUTOFF_TTL_HOURS:-24}
+      SessionCutoff__RetryAfterSeconds: ${SESSION_CUTOFF_RETRY_AFTER_SECONDS:-5}
+      SessionCutoff__ReadTimeoutMs: ${SESSION_CUTOFF_READ_TIMEOUT_MS:-200}
+      SessionCutoff__BreakerFailureThreshold: ${SESSION_CUTOFF_BREAKER_THRESHOLD:-5}
+      SessionCutoff__BreakerOpenSeconds: ${SESSION_CUTOFF_BREAKER_OPEN_SECONDS:-5}
+      Vault__ServiceUrl: ${VAULT_SERVICE_URL:-http://vault-service:5001}
+      Vault__InternalApiKey: ${VAULT_INTERNAL_API_KEY}
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+    healthcheck:
+      test: ["CMD-SHELL", "grep -q :13A0 /proc/net/tcp /proc/net/tcp6"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    depends_on:
+      vault-service:
+        condition: service_healthy
+      # LLM-021: create_chatbot_agent/create_analytics_agent calls into Agent/ToolRegistry/Knowledge.
+      agent:
+        condition: service_started
+      toolregistry:
+        condition: service_started
+      knowledge:
+        condition: service_started
+      # LLM-022: invoke_workflow calls into Workflow's existing /internal/workflow/runs endpoint.
+      workflow:
+        condition: service_started
+    networks:
+      taz-saas-internal:
+        aliases:
+          - platform-control-plane-service
 
   # ─── Business Service ───────────────────────────────────────
   business:

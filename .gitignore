@@ -6,3 +6,9 @@
 !K8S/overlays/**/
 !K8S/overlays/**/.env.config
 !K8S/overlays/**/.env.secrets.example
+
+# Generated Kubernetes secrets and sync configuration
+*.secrets.env
+
+__pycache__/
+*.pyc

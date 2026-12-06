@@ -10,8 +10,8 @@ Gerçek değerler bu dosyaya yazılmaz. Deployment sırasında güvenli env kayn
 | `Taz.SaaS.Setup/.env.services` | Vault ve inference ayarları | backend Secret/ConfigMap |
 | `Taz.SaaS.Setup/.env.web` | frontend runtime ayarları | frontend ConfigMap |
 | `Taz.SaaS.Setup/.env.vault.sync` | Vault bootstrap ve secret senkronizasyonu | vault Secret; uygulama env'ine doğrudan verilmez |
-| `Taz.SaaS.Backend/infra/k8s/overlays/prod/.env.config` | Kubernetes DNS, port ve servis ayarları | backend/frontend/vault ConfigMap |
-| `Taz.SaaS.Backend/infra/k8s/overlays/prod/.env.secrets.example` | beklenen secret key sözleşmesi | Secret şablonu |
+| `Taz.SaaS.Setup/K8S/overlays/prod/.env.config` | Kubernetes DNS, port ve servis ayarları | backend/frontend/vault ConfigMap |
+| `Taz.SaaS.Setup/K8S/overlays/prod/.env.secrets.example` | beklenen secret key sözleşmesi | Secret şablonu |
 | `Taz.SaaS.Frontends/.env.taskfile.example` | GHCR kullanıcı/token şablonu | `ghcr-registry` imagePullSecret |
 
 Secret üretim dosyaları overlay altında ayrı tutulur:
@@ -24,3 +24,9 @@ Bu dosyaların gerçek sürümleri deployment sırasında üretilir ve Git'e al�
 
 Eksik secret key varsa deployment durmalı; `CHANGE_ME` değerleriyle production
 pod'u başlatılmamalı.
+
+`K3S/scripts/02-sync-env.sh`, `scripts/prepare-k8s-env.py` ile bu dosyaları üretir.
+`Vault__SyncKeys__N` listesi `.env.vault.sync` anahtarlarından yeniden oluşturulur;
+DEV_/PROD_ önekleri Vault filtre sözleşmesine göre normalize edilir.
+Üretim doğrulamaları tamamlanmadan mevcut dosyalar değiştirilmez. Namespace'ler
+registry Secret'larından önce uygulanır. DEPLOY_ENV varsayılanı prod'dur.

@@ -25,6 +25,10 @@ spec:
         app: speech
         tier: ai
     spec:
+      # Host'taki Setup dizinindeki models/ ve .data/ yalnızca bu node'da var;
+      # etiketi kurulum betiği koyar (scripts/install-runtime.sh → label_data_node).
+      nodeSelector:
+        taz.saas/host-data: "true"
       imagePullSecrets:
         - name: ghcr-registry
       containers:

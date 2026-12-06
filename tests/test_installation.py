@@ -1,0 +1,493 @@
+import base64
+import contextlib
+import importlib.util
+import io
+import os
+import re
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+import unittest.mock
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, ROOT / path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+prep = load("prepare", "scripts/prepare-k8s-env.py")
+configure = load("configure", "scripts/configure-env.py")
+stage = load("stage", "scripts/k8s-stage.py")
+
+
+class InstallationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        shutil.copytree(ROOT / "K8S", self.root / "K8S")
+        fixtures = {
+            ".env": "REGISTRY=ghcr.io\n",
+            ".env.web": "API_URL=https://api.example.test\n",
+            ".env.services": "VAULT_INTERNAL_API_KEY=test-api-key\nASPNETCORE_ENVIRONMENT=Development\n",
+            ".env.infra": "RABBITMQ__USERNAME=test-user\nRABBITMQ__PASSWORD=test-password\n",
+            ".env.vault.sync": (
+                "VAULT_INTERNAL_API_KEY=test-api-key\n"
+                "RABBITMQ__USERNAME=test-user\nRABBITMQ__PASSWORD=test-password\n"
+                "CONNECTIONSTRINGS__DEFAULTCONNECTION=Host=10.0.0.10;Database=test\n"
+                "S3__ENDPOINT=http://10.0.0.10:9000\n"
+                "S3__ACCESSKEY=test-access\nS3__SECRETKEY=test-secret\n"
+                "NEW_PROVIDER__TOKEN=extra-secret\nPROD_SPECIAL__KEY=production-only\n"
+            ),
+        }
+        for name, content in fixtures.items():
+            (self.root / name).write_text(content)
+
+    def prepare(self, environment="prod"):
+        with contextlib.redirect_stdout(io.StringIO()):
+            prep.prepare(self.root, environment)
+        return self.root / "K8S/overlays" / environment
+
+    def test_sync_covers_new_keys_and_preserves_secret_boundary(self):
+        overlay = self.prepare()
+        config = prep.read_env(overlay / ".env.config")
+        sync_keys = {v for k, v in config.items() if k.startswith("VAULT__SYNCKEYS__")}
+        self.assertIn("NEW_PROVIDER__TOKEN", sync_keys)
+        self.assertIn("SPECIAL__KEY", sync_keys)
+        for name in (".env.config", "backend.secrets.env"):
+            content = (overlay / name).read_text()
+            self.assertNotIn("extra-secret", content)
+            self.assertNotIn("test-secret", content)
+        vault = prep.read_env(overlay / "vault.secrets.env")
+        self.assertEqual("extra-secret", vault["NEW_PROVIDER__TOKEN"])
+        self.assertEqual("Production", vault["ASPNETCORE_ENVIRONMENT"])
+        self.assertEqual("prod", vault["VAULT_DEFAULT_ENV"])
+        self.assertEqual(0o600, (overlay / "vault.secrets.env").stat().st_mode & 0o777)
+
+    def test_retry_removes_deleted_keys(self):
+        overlay = self.prepare()
+        source = self.root / ".env.vault.sync"
+        source.write_text(source.read_text().replace("NEW_PROVIDER__TOKEN=extra-secret\n", ""))
+        self.prepare()
+        self.assertNotIn("NEW_PROVIDER__TOKEN", (overlay / ".env.config").read_text())
+        self.assertNotIn("NEW_PROVIDER__TOKEN", (overlay / "vault.secrets.env").read_text())
+
+    def test_validation_failure_preserves_previous_files(self):
+        overlay = self.prepare()
+        before = (overlay / "vault.secrets.env").read_bytes()
+        (self.root / ".env.infra").write_text("RABBITMQ_DEFAULT_USER=wrong\nRABBITMQ_DEFAULT_PASS=wrong\n")
+        with self.assertRaises(ValueError):
+            self.prepare()
+        self.assertEqual(before, (overlay / "vault.secrets.env").read_bytes())
+
+    def test_rendered_routes_services_and_stage_boundaries(self):
+        for environment in ("dev", "prod"):
+            overlay = self.prepare(environment)
+            rendered = subprocess.check_output(["kubectl", "kustomize", str(overlay)], text=True)
+            resources = list(stage.resources(rendered))
+            ingress = [doc for kind, _, _, doc in resources if kind == "Ingress"]
+            self.assertEqual(3, len(ingress))
+            for document in ingress:
+                self.assertIn("- host:", document)
+                self.assertNotIn("rules: []", document)
+            workloads = {(kind, name): stage.stage_for(kind, name, ns)
+                         for kind, name, ns, _ in resources if kind in ("Deployment", "StatefulSet")}
+            self.assertEqual(2, workloads["Deployment", "platform-control-plane"])
+            self.assertEqual(2, workloads["Deployment", "vault"])
+            self.assertEqual(1, workloads["StatefulSet", "redis"])
+            self.assertEqual(3, workloads["Deployment", "fe-app"])
+            for number in (1, 2, 3):
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    stage.select(rendered, number, "delete")
+                for kind, _, _, _ in stage.resources(output.getvalue()):
+                    self.assertNotIn(kind, ("Namespace", "PersistentVolumeClaim", "Secret", "ConfigMap"))
+
+
+    def test_entrypoints_dispatch_all_four_modes(self):
+        overlay = self.prepare()
+        rendered = subprocess.check_output(["kubectl", "kustomize", str(overlay)], text=True)
+        (self.root / "rendered.yaml").write_text(rendered)
+        for directory in ("scripts", "K3S"):
+            shutil.copytree(ROOT / directory, self.root / directory)
+        for pattern in ("0*.sh", "docker-compose*.yml"):
+            for path in ROOT.glob(pattern):
+                shutil.copy(path, self.root / path.name)
+        binaries = self.root / "bin"
+        binaries.mkdir()
+        fake = binaries / "fake"
+        fake.write_text("""#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+root = Path(os.environ['TEST_ROOT'])
+a = sys.argv[1:]
+with (root / 'calls').open('a') as f:
+    f.write(Path(sys.argv[0]).name + ' ' + ' '.join(a) + '\\n')
+if a[:2] == ['get', 'pvc']:
+    sys.exit(1)  # fresh cluster: no legacy vault-data PVC
+if a and a[0] == 'kustomize':
+    print((root / 'rendered.yaml').read_text())
+elif a == ['config', 'current-context']:
+    print('test-context')
+elif a and a[0] == 'ps':
+    print('Up (healthy)')
+if '-f' in a and a[a.index('-f') + 1] == '-':
+    sys.stdin.read()
+""")
+        fake.chmod(0o755)
+        for name in ("kubectl", "docker", "podman", "podman-compose"):
+            (binaries / name).symlink_to(fake)
+        shutil.copytree(ROOT / "env-templates", self.root / "env-templates")
+        env = dict(os.environ, PATH=str(binaries) + os.pathsep + os.environ['PATH'],
+                   TEST_ROOT=str(self.root), DEPLOY_ENV='prod',
+                   TAZ_SETUP_POSTGRES_USER='test-user', TAZ_SETUP_POSTGRES_PASSWORD='test-db-password',
+                   TAZ_DATA_NODE='test-node',
+                   **{k: v for k, v in ANSWERS.items() if k.startswith('TAZ_SETUP_INVOICE_')})
+        for key in ('GH_USER', 'GH_TOKEN', 'INSTALL_MODE'):
+            env.pop(key, None)
+        for mode in ('docker', 'podman', 'k3s', 'k8s'):
+            for script in ('01-infra.sh', '02-services.sh', '03-webapps.sh'):
+                subprocess.run(['bash', str(self.root / script), 'up', mode],
+                               env=env, check=True, capture_output=True, text=True)
+        calls = (self.root / 'calls').read_text()
+        self.assertIn('docker compose', calls)
+        self.assertIn('podman-compose', calls)
+        self.assertIn('rollout restart deployment/platform-control-plane', calls)
+        self.assertIn('label node test-node taz.saas/host-data=true --overwrite', calls)
+        self.assertTrue((self.root / '.data/toolregistry-keys').is_dir())
+        self.assertLess(calls.index('base/namespaces.yaml'), calls.index('get secret ghcr-registry'))
+        self.assertLess(calls.index('rollout status deployment/vault'),
+                        calls.index('rollout restart deployment/platform-control-plane'))
+
+
+ANSWERS = {
+    "TAZ_SETUP_BASE_DOMAIN": "example.test",
+    "TAZ_SETUP_POSTGRES_HOST": "10.20.0.5",
+    "TAZ_SETUP_POSTGRES_USER": "taz_app",
+    "TAZ_SETUP_POSTGRES_PASSWORD": "pg-Secret-123",
+    "TAZ_SETUP_S3_ENDPOINT": "http://10.20.0.5:9000",
+    "TAZ_SETUP_S3_ACCESS_KEY": "rustfs-access",
+    "TAZ_SETUP_S3_SECRET_KEY": "rustfs-Secret-456",
+    "TAZ_SETUP_INVOICE_TITLE": "Örnek Teknoloji Yazılım A.Ş.",
+    "TAZ_SETUP_INVOICE_TAX_NUMBER": "1234567890",
+    "TAZ_SETUP_INVOICE_TAX_OFFICE": "Kadıköy",
+    "TAZ_SETUP_INVOICE_ADDRESS": "Caferağa Mah. Moda Cad. No:10",
+    "TAZ_SETUP_INVOICE_CITY": "İstanbul",
+    "TAZ_SETUP_INVOICE_DISTRICT": "Kadıköy",
+}
+
+
+def env_values(path):
+    return configure.read_env_file(Path(path))
+
+
+class ConfigureEnvTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        shutil.copytree(ROOT / "env-templates", self.root / "env-templates")
+        shutil.copytree(ROOT / "K8S", self.root / "K8S")
+        self.output = []
+
+    def run_wizard(self, runtime, answers=ANSWERS, mode="auto", prompter=None):
+        prompter = prompter or configure.Prompter(False, out=self.output.append)
+        with unittest.mock.patch.dict(os.environ, answers, clear=False):
+            for key in [k for k in os.environ if k.startswith("TAZ_SETUP_") and k not in answers]:
+                os.environ.pop(key)
+            configure.Wizard(self.root, runtime, mode, prompter).run()
+
+    def test_fresh_kubernetes_install_generates_valid_files(self):
+        self.run_wizard("k8s")
+        for name, _ in configure.FILES:
+            self.assertEqual(0o600, (self.root / name).stat().st_mode & 0o777, name)
+        sync = env_values(self.root / ".env.vault.sync")
+        self.assertEqual("Host=10.20.0.5;Port=5432;Database=TazSaaS;User Id=taz_app;Password=pg-Secret-123",
+                         sync["CONNECTIONSTRINGS__DEFAULTCONNECTION"])
+        self.assertEqual("rabbitmq.taz-infra.svc.cluster.local", sync["RABBITMQ__HOST"])
+        self.assertEqual("http://identity.taz-prod.svc.cluster.local:5002", sync["SERVICES__IDENTITY__BASEURL"])
+        self.assertEqual("https://api.example.test/api/checkout/iyzico/callback",
+                         sync["IYZICO__CHECKOUTFORMCALLBACKURL"])
+        self.assertEqual("https://app.example.test", sync["CORS__ALLOWEDORIGINS__0"])
+        self.assertEqual("false", sync["STRIPE__ENABLED"])
+        for key in ("VAULT__ENCRYPTIONKEY", "AI__ENCRYPTIONKEY"):
+            self.assertEqual(32, len(base64.b64decode(sync[key], validate=True)))
+        self.assertEqual(64, len(sync["JWTSETTINGS__SECRET"]))
+        self.assertEqual(32, len(base64.b64decode(sync["AUDIT__PSEUDONYMISATION__KEYBASE64"], validate=True)))
+        self.assertEqual("İstanbul", sync["INVOICING__SELLER__CITY"])
+        self.assertEqual("true", sync["LICENSING__ENABLED"])
+        infra = env_values(self.root / ".env.infra")
+        self.assertEqual(infra["RABBITMQ__PASSWORD"], sync["RABBITMQ__PASSWORD"])
+        self.assertEqual(32, len(infra["RABBITMQ__PASSWORD"]))
+        web = env_values(self.root / ".env.web")
+        self.assertEqual("https://api.example.test/api", web["API_URL"])
+        self.assertEqual("k8s", env_values(self.root / ".env")["TAZ_INSTALL_RUNTIME"])
+        for line in self.output:
+            for secret in ("pg-Secret-123", "rustfs-Secret-456", sync["JWTSETTINGS__SECRET"]):
+                self.assertNotIn(secret, line)
+        with contextlib.redirect_stdout(io.StringIO()):
+            prep.prepare(self.root, "prod")
+        vault = prep.read_env(self.root / "K8S/overlays/prod/vault.secrets.env")
+        self.assertEqual(sync["S3__SECRETKEY"], vault["S3__SECRETKEY"])
+
+    def test_platform_control_plane_is_wired_for_every_runtime(self):
+        expected = {"docker": "http://platform-control-plane:5024",
+                    "k8s": "http://platform-control-plane.taz-prod.svc.cluster.local:5024"}
+        for runtime, url in expected.items():
+            self.run_wizard(runtime)
+            sync = env_values(self.root / ".env.vault.sync")
+            services = env_values(self.root / ".env.services")
+            self.assertEqual(url, sync["SERVICES__PLATFORMCONTROLPLANE__BASEURL"])
+            for client in ("PROVISIONING", "TENANTEXISTENCE"):
+                self.assertEqual(sync["JWTSETTINGS__SECRET"],
+                                 sync[f"SERVICES__PLATFORMCONTROLPLANE__{client}__JWTSECRET"])
+                self.assertEqual(services["VAULT_INTERNAL_API_KEY"],
+                                 sync[f"SERVICES__PLATFORMCONTROLPLANE__{client}__INTERNALAPIKEY"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            prep.prepare(self.root, "prod")
+        overlay = self.root / "K8S/overlays/prod"
+        config = prep.read_env(overlay / ".env.config")
+        sync_keys = {v for k, v in config.items() if k.startswith("VAULT__SYNCKEYS__")}
+        self.assertIn("SERVICES__PLATFORMCONTROLPLANE__PROVISIONING__JWTSECRET", sync_keys)
+        self.assertIn("SERVICES__PLATFORMCONTROLPLANE__BASEURL", sync_keys)
+        self.assertEqual("true", config["SESSIONCUTOFF__ENABLED"])
+        self.assertNotIn(sync["JWTSETTINGS__SECRET"], (overlay / ".env.config").read_text())
+        rendered = subprocess.check_output(["kubectl", "kustomize", str(overlay)], text=True)
+        docs = {(kind, name): doc for kind, name, _, doc in stage.resources(rendered)}
+        deployment = docs["Deployment", "platform-control-plane"]
+        self.assertIn("image: ghcr.io/ademirel-taztech/ai.platform-control-plane:latest", deployment)
+        self.assertIn("containerPort: 5024", deployment)
+        self.assertIn("path: /health", deployment)
+        self.assertIn(("Service", "platform-control-plane"), docs)
+
+    def test_rerun_keeps_generated_secrets_and_manual_edits(self):
+        self.run_wizard("docker")
+        path = self.root / ".env.vault.sync"
+        first = env_values(path)
+        path.write_text(path.read_text().replace("RESILIENCE__BULKHEAD__MAXCONCURRENTPERTENANT=10",
+                                                 "RESILIENCE__BULKHEAD__MAXCONCURRENTPERTENANT=25")
+                        + "CUSTOM__OPERATOR__KEY=kept\n")
+        before = path.read_text()
+        self.output.clear()
+        self.run_wizard("docker", answers={})
+        self.assertEqual(before, path.read_text())
+        self.assertIn("Env dosyaları güncel; değişiklik yok.", self.output)
+        self.output.clear()
+        self.run_wizard("docker", answers={}, mode="reconfigure")
+        second = env_values(path)
+        self.assertEqual("25", second["RESILIENCE__BULKHEAD__MAXCONCURRENTPERTENANT"])
+        self.assertEqual("kept", second["CUSTOM__OPERATOR__KEY"])
+        for key in configure.GENERATED:
+            if configure.GENERATED[key][0] == ".env.vault.sync":
+                self.assertEqual(first[key], second[key], key)
+
+    def test_non_interactive_missing_values_fail_without_writing(self):
+        answers = {k: v for k, v in ANSWERS.items() if k != "TAZ_SETUP_POSTGRES_PASSWORD"}
+        with self.assertRaises(configure.SetupError) as raised:
+            self.run_wizard("docker", answers=answers)
+        self.assertIn("TAZ_SETUP_POSTGRES_PASSWORD", str(raised.exception))
+        for name, _ in configure.FILES:
+            self.assertFalse((self.root / name).exists(), name)
+
+    def test_interactive_prompts_hide_secrets_and_validate(self):
+        plain = iter(["example.test", "10.20.0.5", "", "", "taz_app",
+                      "http://10.20.0.5:9000", "", "rustfs-access", "", "",
+                      "Örnek Teknoloji Yazılım A.Ş.", "123", "1234567890", "Kadıköy",
+                      "Caferağa Mah. Moda Cad. No:10", "İstanbul", "Kadıköy", "",
+                      "e"] + ["h"] * 7)
+        # PostgreSQL (first invalid), RustFS, RabbitMQ, Seq admin, Seq API key, then the
+        # manual internal secrets in GENERATED order: VAULT_INTERNAL_API_KEY, VAULT__/AI__
+        # ENCRYPTIONKEY, AUTH_SECRET, AUTH__SECRET, JWTSETTINGS__SECRET, ...
+        hidden = iter(["bad pass", "pg-Secret-123", "rustfs-Secret-456", "", "", "",
+                       "", "", "", "", "", "x" * 64] + [""] * 8)
+        asked, hidden_asked = [], []
+
+        def ask(prompt):
+            asked.append(prompt)
+            return next(plain)
+
+        def ask_secret(prompt):
+            hidden_asked.append(prompt)
+            return next(hidden)
+
+        prompter = configure.Prompter(True, ask=ask, ask_secret=ask_secret, out=self.output.append)
+        self.run_wizard("k8s", answers={}, prompter=prompter)
+        sync = env_values(self.root / ".env.vault.sync")
+        self.assertIn("Password=pg-Secret-123", sync["CONNECTIONSTRINGS__DEFAULTCONNECTION"])
+        self.assertIn("Port=5432", sync["CONNECTIONSTRINGS__DEFAULTCONNECTION"])
+        self.assertEqual("rustfs-Secret-456", sync["S3__SECRETKEY"])
+        self.assertEqual("x" * 64, sync["JWTSETTINGS__SECRET"])
+        self.assertEqual("1234567890", sync["INVOICING__SELLER__TAXNUMBER"])
+        self.assertEqual("20", sync["INVOICING__KDVRATEPERCENT"])
+        self.assertTrue(any("tam 10 haneli" in line for line in self.output))
+        self.assertTrue(any("PostgreSQL şifresi" in p for p in hidden_asked))
+        secret_labels = ("PostgreSQL şifresi", "RustFS secret key", "RabbitMQ şifresi", "Seq ilk admin şifresi",
+                         "JWTSETTINGS__SECRET")
+        for label in secret_labels:
+            self.assertTrue(any(p.startswith(label) for p in hidden_asked), label)
+            self.assertFalse(any(p.startswith(label) for p in asked), label)
+        self.assertTrue(any(line.startswith("  Geçersiz:") for line in self.output))
+        self.assertFalse(any("pg-Secret-123" in line for line in self.output))
+
+    def test_switch_to_kubernetes_replaces_docker_host_aliases(self):
+        self.run_wizard("docker", answers=dict(ANSWERS, TAZ_SETUP_POSTGRES_HOST="host.docker.internal",
+                                               TAZ_SETUP_S3_ENDPOINT="http://host.docker.internal:9100"))
+        sync = env_values(self.root / ".env.vault.sync")
+        self.assertEqual("taz-rabbitmq", sync["RABBITMQ__HOST"])
+        self.assertEqual("http://llmgateway-service:5011", sync["SERVICES__LLMGATEWAY__BASEURL"])
+        self.run_wizard("k3s", answers={"TAZ_SETUP_POSTGRES_HOST": "192.168.10.4",
+                                        "TAZ_SETUP_S3_ENDPOINT": "http://192.168.10.4:9000"})
+        sync = env_values(self.root / ".env.vault.sync")
+        self.assertIn("Host=192.168.10.4;", sync["CONNECTIONSTRINGS__DEFAULTCONNECTION"])
+        self.assertIn("Password=pg-Secret-123", sync["CONNECTIONSTRINGS__DEFAULTCONNECTION"])
+        self.assertEqual("http://192.168.10.4:9000", sync["S3__ENDPOINT"])
+        self.assertEqual("http://llmgateway.taz-prod.svc.cluster.local:5011", sync["SERVICES__LLMGATEWAY__BASEURL"])
+        self.assertEqual("http://vault.taz-infra.svc.cluster.local:5001",
+                         env_values(self.root / ".env.services")["VAULT_SERVICE_URL"])
+
+    def test_domain_change_rebases_addresses_but_not_secrets(self):
+        self.run_wizard("docker")
+        self.run_wizard("docker", answers={"TAZ_SETUP_BASE_DOMAIN": "acme.io"}, mode="reconfigure")
+        sync = env_values(self.root / ".env.vault.sync")
+        self.assertEqual("https://api.acme.io", sync["SERVICES__GATEWAY__PUBLICBASEURL"])
+        self.assertEqual("sales@acme.io", sync["BCM__SENDING__MAIL"])
+        self.assertEqual("https://app.acme.io", sync["CORS__ALLOWEDORIGINS__0"])
+        self.assertEqual("https://admin.acme.io", env_values(self.root / ".env.web")["ADMIN_URL"])
+        rebased = stage.localize("host: api.taztech.tr\nx: mytaztech.tr\ny: ghcr.io/ademirel-taztech/a\n",
+                                 "acme.io", "/opt/taz-saas")
+        self.assertEqual("host: api.acme.io\nx: mytaztech.tr\ny: ghcr.io/ademirel-taztech/a\n", rebased)
+
+    def test_kubernetes_topology_points_at_rendered_services(self):
+        self.run_wizard("k8s")
+        with contextlib.redirect_stdout(io.StringIO()):
+            prep.prepare(self.root, "prod")
+        rendered = subprocess.check_output(["kubectl", "kustomize", str(self.root / "K8S/overlays/prod")], text=True)
+        services = {(name, ns) for kind, name, ns, _ in stage.resources(rendered) if kind == "Service"}
+        for (_, key), url in configure.topology("k8s").items():
+            host = url.split("//")[-1].split(":")[0].split(".")
+            self.assertIn((host[0], host[1]), services, key)
+
+
+class HostDataTests(unittest.TestCase):
+    def test_host_paths_follow_setup_root_and_are_pinned_to_data_node(self):
+        rendered = subprocess.check_output(["kubectl", "kustomize", str(ROOT / "K8S/base")], text=True)
+        localized = stage.localize(rendered, "taztech.tr", "/srv/taz/Taz.SaaS.Setup")
+        self.assertNotIn("/opt/taz-saas", localized)
+        expected = {
+            "guardrail": ["models/guardrail", "models/embedding/guardrail-topic-v1"],
+            "slm": ["models/slm", "models/guardrail"],
+            "embedding": ["models/embedding"],
+            "speech": ["models/whisper-small", "models/piper"],
+            "toolregistry": [".data/toolregistry-keys"],
+            "vault": [".data/vault"],
+        }
+        docs = {name: doc for kind, name, _, doc in stage.resources(localized) if kind == "Deployment"}
+        for name, paths in expected.items():
+            for path in paths:
+                self.assertIn(f"path: /srv/taz/Taz.SaaS.Setup/{path}\n", docs[name], name)
+            self.assertRegex(docs[name], r"nodeSelector:\n\s+taz.saas/host-data: \"true\"", name)
+        self.assertIn("mountPath: /app/data-protection-keys", docs["toolregistry"])
+        self.assertRegex(docs["vault"], r"strategy:\n\s+type: Recreate")
+        self.assertNotIn(("PersistentVolumeClaim", "vault-data"),
+                         {(kind, name) for kind, name, _, _ in stage.resources(localized)})
+        self.assertNotIn("claimName: vault-data", localized)
+        for name, doc in docs.items():
+            if "hostPath:" in doc:
+                self.assertIn(name, expected)
+
+
+class VaultPvcMigrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        shutil.copytree(ROOT / "scripts", self.root / "scripts")
+        source = self.root / "pvc"
+        source.mkdir()
+        (source / "vault.db").write_bytes(b"SQLite format 3\x00legacy-channel-credentials")
+        (source / "vault.db-wal").write_bytes(b"wal")
+        subprocess.run(["tar", "-C", str(source), "-cf", str(self.root / "pvc.tar"), "."], check=True)
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        fake = bin_dir / "kubectl"
+        fake.write_text("""#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+root = Path(os.environ['TEST_ROOT'])
+with (root / 'calls').open('a') as f:
+    f.write(' '.join(sys.argv[1:]) + '\\n')
+if sys.argv[1] == 'exec':
+    sys.stdout.buffer.write((root / 'pvc.tar').read_bytes())
+""")
+        fake.chmod(0o755)
+        self.env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"], TEST_ROOT=str(self.root))
+
+    def migrate(self):
+        subprocess.run(["bash", "-c", "set -euo pipefail; source scripts/install-runtime.sh; migrate_vault_pvc"],
+                       cwd=self.root, env=self.env, check=True, capture_output=True, text=True)
+        calls = self.root / "calls"
+        content = calls.read_text() if calls.exists() else ""
+        calls.unlink(missing_ok=True)
+        return content
+
+    def test_legacy_pvc_is_copied_once_and_kept(self):
+        calls = self.migrate()
+        self.assertEqual(b"SQLite format 3\x00legacy-channel-credentials",
+                         (self.root / ".data/vault/vault.db").read_bytes())
+        self.assertEqual(b"wal", (self.root / ".data/vault/vault.db-wal").read_bytes())
+        self.assertLess(calls.index("scale deployment/vault -n taz-infra --replicas=0"),
+                        calls.index("run vault-pvc-migrate"))
+        self.assertIn('"claimName": "vault-data"', calls)
+        self.assertIn('"readOnly": true', calls)
+        self.assertNotIn("delete pvc", calls)
+        self.assertEqual("", self.migrate())
+
+
+class ModelLayoutTests(unittest.TestCase):
+    def test_model_versions_and_mounts_agree_across_runtimes(self):
+        template = configure.read_env_file(ROOT / "env-templates/env.vault.sync.template")
+        self.assertEqual("v2", template["EMBEDDING_MODEL_VERSION"])
+        self.assertEqual("1024", template["EMBEDDING__OUTPUTDIMENSIONS"])
+        self.assertEqual("false", template["EMBEDDING__MATRYOSHKAENABLED"])
+        self.assertEqual("v2", template["SLM_MODEL_VERSION"])
+        rendered = subprocess.check_output(["kubectl", "kustomize", str(ROOT / "K8S/base")], text=True)
+        docs = {name: doc for kind, name, _, doc in stage.resources(rendered) if kind == "Deployment"}
+        for name, version in (("embedding", template["EMBEDDING_MODEL_VERSION"]), ("slm", template["SLM_MODEL_VERSION"])):
+            self.assertRegex(docs[name], r"name: Inference__ActiveModelVersion\n\s+value: \"?" + version + r"\"?\n")
+        compose = (ROOT / "docker-compose.apps.yml").read_text()
+        self.assertIn("./models/embedding/guardrail-topic-v1:/models/embedding/guardrail-topic-v1:ro", compose)
+        self.assertIn("Inference__ActiveModelVersion: ${SLM_MODEL_VERSION:-v2}", compose)
+        self.assertIn("path: /opt/taz-saas/models/embedding/guardrail-topic-v1", docs["guardrail"])
+        script = (ROOT / "scripts/install-runtime.sh").read_text()
+        for path in ("models/guardrail/layer1-injection/v1", "models/guardrail/layer1-toxicity/v1",
+                     "models/embedding/guardrail-topic-v1/v1", "models/embedding/v2", "models/slm/v2"):
+            self.assertIn(path, script)
+
+
+class RabbitMqDelayedPluginTests(unittest.TestCase):
+    def test_kubernetes_installs_same_plugin_as_dockerfile(self):
+        dockerfile = (ROOT / "docker/rabbitmq-delayed/Dockerfile").read_text()
+        version = re.search(r"ARG RABBITMQ_DELAYED_PLUGIN_VERSION=(\S+)", dockerfile)[1]
+        checksum = re.search(r"ARG RABBITMQ_DELAYED_PLUGIN_SHA256=(\S+)", dockerfile)[1]
+        base = re.search(r"^FROM (\S+)", dockerfile, re.M)[1]
+        rendered = subprocess.check_output(["kubectl", "kustomize", str(ROOT / "K8S/base")], text=True)
+        docs = {(kind, name): doc for kind, name, _, doc in stage.resources(rendered)}
+        statefulset = docs["StatefulSet", "rabbitmq"]
+        self.assertIn(f"image: {base}", statefulset)
+        self.assertNotIn("ghcr.io/ademirel-taztech/rabbitmq", rendered)
+        self.assertRegex(statefulset, r"name: PLUGIN_VERSION\n\s+value: \"?" + re.escape(version) + r"\"?\n")
+        self.assertRegex(statefulset, r"name: PLUGIN_SHA256\n\s+value: \"?" + checksum + r"\"?\n")
+        self.assertIn("sha256sum -c -", statefulset)
+        self.assertIn("RABBITMQ_PLUGINS_DIR", statefulset)
+        self.assertIn("rabbitmq_delayed_message_exchange", docs["ConfigMap", "rabbitmq-plugins"])
+        self.assertEqual(1, stage.stage_for("ConfigMap", "rabbitmq-plugins", "taz-infra"))
+
+
+if __name__ == "__main__":
+    unittest.main()
