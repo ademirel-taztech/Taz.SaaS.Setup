@@ -39,6 +39,8 @@ secretGenerator:
       disableNameSuffixHash: true
 
 images:
+  - name: ghcr.io/ademirel-taztech/ai.platform-control-plane
+    newTag: latest
   - name: ghcr.io/ademirel-taztech/gateway
     newTag: latest
   - name: ghcr.io/ademirel-taztech/vault

@@ -18,8 +18,6 @@ metadata:
     traefik.ingress.kubernetes.io/router.entrypoints: websecure
     traefik.ingress.kubernetes.io/router.tls: "true"
     traefik.ingress.kubernetes.io/router.tls.certresolver: letsencrypt
-spec:
-  rules: []     # Base'deki rules korunur
 
 # ─── Frontend Ingress → TLS ──────────────────────────────────
 ---
@@ -32,8 +30,6 @@ metadata:
     traefik.ingress.kubernetes.io/router.entrypoints: websecure
     traefik.ingress.kubernetes.io/router.tls: "true"
     traefik.ingress.kubernetes.io/router.tls.certresolver: letsencrypt
-spec:
-  rules: []
 
 # ─── Internal Ingress → TLS ──────────────────────────────────
 ---
@@ -46,5 +42,3 @@ metadata:
     traefik.ingress.kubernetes.io/router.entrypoints: websecure
     traefik.ingress.kubernetes.io/router.tls: "true"
     traefik.ingress.kubernetes.io/router.tls.certresolver: letsencrypt
-spec:
-  rules: []

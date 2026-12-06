@@ -5,7 +5,7 @@ Compose kaynakları ile Kubernetes karşılaştırmasında hedeflenen tam servis
 | Katman | Servisler |
 |---|---|
 | Infra | redis, rabbitmq delayed, seq, chrome/CDP, vault |
-| Backend | gateway, identity, payment, content, bcm, llmgateway, prompt, knowledge, toolregistry, conversation, agent, workflow, connector, connector-worker, webscraping, guardrail, slm, embedding, speech, analytics, business |
+| Backend | gateway, identity, payment, content, bcm, llmgateway, prompt, knowledge, toolregistry, conversation, agent, workflow, connector, connector-worker, webscraping, guardrail, slm, embedding, speech, analytics, business, platform-control-plane |
 | Frontend | web, app, admin, taz-landing, widget |
 
 Eski `Taz.SaaS.Backend/K3S` paketi business, workflow, webscraping,

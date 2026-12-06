@@ -1,9 +1,22 @@
 # =============================================================
 # RabbitMQ 3.13 + delayed-message plugin — taz-infra namespace
-# Custom image: ghcr.io/ademirel-taztech/rabbitmq:3.13-delayed
-# Build: task k8s:push:rabbitmq
-# Secret kaynağı: overlay/.env.secrets → rabbitmq-secret
+#
+# Docker/Podman: docker/rabbitmq-delayed/Dockerfile ile imaj build edilir.
+# K3S/K8S: node'lar Dockerfile build edemez ve elle push'lanan özel bir imaja
+# bağımlı kalmamak için resmi rabbitmq imajı kullanılır; plugin, init container
+# tarafından Dockerfile'daki AYNI sürüm ve sha256 ile indirilip doğrulanır ve
+# ek plugin dizininden yüklenir (tests/ bu iki yerin eşit kalmasını denetler).
+# Secret kaynağı: .env.infra → infra.secrets.env → rabbitmq-secret
 # =============================================================
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rabbitmq-plugins
+  namespace: taz-infra
+data:
+  enabled_plugins: |
+    [rabbitmq_management,rabbitmq_prometheus,rabbitmq_delayed_message_exchange].
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -25,22 +38,50 @@ spec:
         app: rabbitmq
         tier: infra
     spec:
-      imagePullSecrets:
-        - name: ghcr-registry
+      initContainers:
+        - name: delayed-plugin
+          image: docker.io/curlimages/curl:8.11.1
+          env:
+            - name: PLUGIN_VERSION
+              value: "3.13.0"
+            - name: PLUGIN_SHA256
+              value: "3479180df03fa830fd59ccf638a60eee8f0e8261524a8616685522d7b8d9a9ee"
+          command:
+            - sh
+            - -ec
+            - |
+              file="rabbitmq_delayed_message_exchange-${PLUGIN_VERSION}.ez"
+              curl -fsSL -o "/plugins/$file.tmp" \
+                "https://github.com/rabbitmq/rabbitmq-delayed-message-exchange/releases/download/v${PLUGIN_VERSION}/$file"
+              echo "${PLUGIN_SHA256}  /plugins/$file.tmp" | sha256sum -c -
+              mv "/plugins/$file.tmp" "/plugins/$file"
+          volumeMounts:
+            - name: extra-plugins
+              mountPath: /plugins
       containers:
         - name: rabbitmq
-          image: ghcr.io/ademirel-taztech/rabbitmq:3.13-delayed
+          image: docker.io/library/rabbitmq:3.13-management
           ports:
             - containerPort: 5672
               name: amqp
             - containerPort: 15672
               name: management
+          env:
+            - name: RABBITMQ_PLUGINS_DIR
+              value: /opt/rabbitmq/plugins:/opt/rabbitmq/extra-plugins
           envFrom:
             - secretRef:
                 name: rabbitmq-secret
           volumeMounts:
             - name: data
               mountPath: /var/lib/rabbitmq
+            - name: extra-plugins
+              mountPath: /opt/rabbitmq/extra-plugins
+              readOnly: true
+            - name: plugins-config
+              mountPath: /etc/rabbitmq/enabled_plugins
+              subPath: enabled_plugins
+              readOnly: true
           livenessProbe:
             exec:
               command: ["rabbitmq-diagnostics", "-q", "ping"]
@@ -60,6 +101,12 @@ spec:
             limits:
               memory: "1Gi"
               cpu: "500m"
+      volumes:
+        - name: extra-plugins
+          emptyDir: {}
+        - name: plugins-config
+          configMap:
+            name: rabbitmq-plugins
   volumeClaimTemplates:
     - metadata:
         name: data

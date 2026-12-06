@@ -1,5 +1,12 @@
 # =============================================================
 # Vault Service — Merkezi Config/Secret Yönetimi — taz-infra namespace
+#
+# vault.db (SQLite) host'taki Setup dizininde .data/vault altında durur (Docker/Podman
+# ile aynı yer). Vault açılışta şemayı oluşturup .env.vault.sync anahtarlarını yazar;
+# ama çalışırken yazılan secret'lar (ör. Agent kanal kimlik bilgileri) yalnızca bu
+# dosyadadır — kalıcı olmalı ve VAULT__ENCRYPTIONKEY değişmemelidir.
+# Eski PVC (vault-data) kurulumlarından veri ilk `up`ta otomatik kopyalanır
+# (scripts/install-runtime.sh → migrate_vault_pvc); PVC yedek olarak silinmez.
 # =============================================================
 ---
 apiVersion: apps/v1
@@ -12,6 +19,9 @@ metadata:
     tier: infra
 spec:
   replicas: 1
+  # SQLite tek yazıcı: güncellemede eski pod kapanmadan yenisi başlamaz.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: vault
@@ -21,6 +31,8 @@ spec:
         app: vault
         tier: infra
     spec:
+      nodeSelector:
+        taz.saas/host-data: "true"
       imagePullSecrets:
         - name: ghcr-registry
       initContainers:
@@ -76,19 +88,9 @@ spec:
               cpu: "500m"
       volumes:
         - name: data
-          persistentVolumeClaim:
-            claimName: vault-data
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: vault-data
-  namespace: taz-infra
-spec:
-  accessModes: ["ReadWriteOnce"]
-  resources:
-    requests:
-      storage: 1Gi
+          hostPath:
+            path: /opt/taz-saas/.data/vault
+            type: Directory
 ---
 apiVersion: v1
 kind: Service

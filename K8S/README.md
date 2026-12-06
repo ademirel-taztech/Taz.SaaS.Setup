@@ -120,14 +120,12 @@ sourceRange:
   - "YOUR_OFFICE_IP/32"   # ← kendi IP'niz
 ```
 
-### Adım 6: RabbitMQ custom image'ını push et
+### Adım 6: RabbitMQ delayed plugin
 
-```bash
-export GH_USER=kullanici
-export GH_TOKEN=token
-docker login ghcr.io -u $GH_USER -p $GH_TOKEN
-task k8s:push:rabbitmq
-```
+Ayrı bir imaj push'u gerekmez. `base/infra/rabbitmq.yaml` resmi `rabbitmq:3.13-management`
+imajını kullanır; init container delayed-message plugin'ini
+`docker/rabbitmq-delayed/Dockerfile` ile aynı sürüm ve sha256 doğrulamasıyla indirir.
+Ayrıntı: `K3S/README.md` → "RabbitMQ delayed-message plugin".
 
 ### Adım 7: Deploy et
 
@@ -426,6 +424,9 @@ mc mirror rustfs/tenant backup/tenant/
 
 **Vault:**
 ```bash
-# vault-data PVC içeriği (SQLite):
-kubectl cp taz-infra/$(kubectl get pod -l app=vault -n taz-infra -o name | head -1 | cut -d/ -f2):/app/data/vault.db ./vault-backup.db
+# vault.db host'taki Setup dizininde, .data/vault altında (Docker/Podman/K3S/K8S aynı yer).
+# Tutarlı yedek için Vault'u kısa süre durdurup dosyaları kopyalayın:
+kubectl scale deployment/vault -n taz-infra --replicas=0
+cp -a .data/vault ./vault-backup-$(date +%F)
+kubectl scale deployment/vault -n taz-infra --replicas=1
 ```
