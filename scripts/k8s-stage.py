@@ -50,6 +50,61 @@ def localize(content, domain, setup_root):
     return content
 
 
+CERT_RESOLVER = "    traefik.ingress.kubernetes.io/router.tls.certresolver: letsencrypt\n"
+TLS_SECRET = "taz-tls"
+
+
+LOCAL_CA = "taz-local-ca"
+LOCAL_CA_PATH = "/etc/taz-ca/ca.crt"
+
+
+def trust_local_ca(document):
+    """Next.js server-side fetches (API_URL) must trust the local CA: mount it, set NODE_EXTRA_CA_CERTS."""
+    if re.search(r"(?m)^        (env|volumeMounts):$", document) \
+            or re.search(r"(?m)^      volumes:$", document) or document.count("\n      containers:\n      - ") != 1:
+        raise SystemExit("trust_local_ca: beklenmeyen frontend Deployment yapısı")
+    volume = (f"\n      volumes:\n      - configMap:\n          name: {LOCAL_CA}\n          optional: true\n"
+              f"        name: {LOCAL_CA}")
+    container = (f"\n      containers:\n      - env:\n        - name: NODE_EXTRA_CA_CERTS\n"
+                 f"          value: {LOCAL_CA_PATH}\n        volumeMounts:\n"
+                 f"        - mountPath: /etc/taz-ca\n          name: {LOCAL_CA}\n          readOnly: true\n        ")
+    return document.replace("\n      containers:\n      - ", volume + container, 1)
+
+
+def selfsigned_tls(content):
+    """Local installs: drop the Let's Encrypt resolver, serve ingress hosts from the taz-tls secret,
+    and let frontend pods trust the local CA."""
+    out = []
+    for document in re.split(r"(?m)^---\s*$", content):
+        if re.search(r"(?m)^kind: Ingress$", document) and CERT_RESOLVER in document:
+            document = document.replace(CERT_RESOLVER, "").rstrip("\n") + "\n"
+            hosts = re.findall(r"(?m)^  - host: (\S+)$", document)
+            if hosts and not re.search(r"(?m)^  tls:$", document):
+                document += "  tls:\n  - hosts:\n" + "".join(f"    - {h}\n" for h in hosts)
+                document += f"    secretName: {TLS_SECRET}\n"
+        elif re.search(r"(?m)^kind: Deployment$", document) and re.search(r"(?m)^  name: fe-\S+$", document):
+            document = trust_local_ca(document)
+        out.append(document)
+    return "---".join(out)
+
+
+DNS_BEGIN = "# taz-local-dns begin"
+DNS_END = "# taz-local-dns end"
+
+
+def dns_block(domain, ip):
+    """CoreDNS server block: <domain> and every *.<domain> resolve to the ingress node (Traefik 80/443)."""
+    return (f"{DNS_BEGIN}\n{domain}:53 {{\n    errors\n"
+            f"    template IN A {domain} {{\n"
+            f"        answer \"{{{{ .Name }}}} 60 IN A {ip}\"\n        fallthrough\n    }}\n"
+            f"    template ANY ANY {domain} {{\n        rcode NOERROR\n    }}\n}}\n{DNS_END}\n")
+
+
+def corefile_with_dns(corefile, domain, ip):
+    corefile = re.sub(rf"(?s)\n?{DNS_BEGIN}.*?{DNS_END}\n?", "\n", corefile).rstrip("\n") + "\n"
+    return corefile + dns_block(domain, ip)
+
+
 def env_value(path, key):
     with open(path) as handle:
         for line in handle:
@@ -76,7 +131,18 @@ def select(content, stage, mode):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "localize":
+    if sys.argv[1] == "dns-patch":
+        # dns-patch <custom|corefile> <domain> <ip>: kubectl merge patch JSON for the CoreDNS ConfigMap
+        import json
+        target, domain, ip = sys.argv[2], sys.argv[3], sys.argv[4]
+        if target == "custom":
+            data = {"taz-local.server": dns_block(domain, ip)}
+        else:
+            data = {"Corefile": corefile_with_dns(sys.stdin.read(), domain, ip)}
+        print(json.dumps({"data": data}))
+    elif sys.argv[1] == "selfsigned-tls":
+        sys.stdout.write(selfsigned_tls(sys.stdin.read()))
+    elif sys.argv[1] == "localize":
         sys.stdout.write(localize(sys.stdin.read(), env_value(sys.argv[2], "TAZ_BASE_DOMAIN"), sys.argv[3]))
     else:
         select(sys.stdin.read(), int(sys.argv[1]), sys.argv[2])

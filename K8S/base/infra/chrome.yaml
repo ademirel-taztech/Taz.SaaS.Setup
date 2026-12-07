@@ -22,9 +22,9 @@ spec:
       containers:
         - name: chrome
           image: docker.io/chromedp/headless-shell:latest
-          entrypoint:
-            - /bin/sh
           command:
+            - /bin/sh
+          args:
             - -c
             - |
               /headless-shell/headless-shell \
