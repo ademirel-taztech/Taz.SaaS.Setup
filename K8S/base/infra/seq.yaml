@@ -14,6 +14,10 @@ metadata:
     tier: infra
 spec:
   replicas: 1
+  # Seq veri dizini (PVC) tek yazıcı: RollingUpdate'te yeni pod eski pod'un kilidini
+  # bekler, eski pod da yenisi hazır olmadan kapanmaz → rollout kilitlenir.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: seq
