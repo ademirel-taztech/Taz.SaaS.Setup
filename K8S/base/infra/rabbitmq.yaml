@@ -38,6 +38,16 @@ spec:
         app: rabbitmq
         tier: infra
     spec:
+      # İmajın entrypoint'i root olarak başlarsa gosu ile rabbitmq kullanıcısına geçer.
+      # Bazı ARM64 k3s node'larında gosu exec etmeden asılı kalıyor (PID 1 = gosu, hiç
+      # log yok, SIGTERM'de Go çıkış kodu 2) ve sunucu hiç başlamıyor. Doğrudan imajdaki
+      # rabbitmq kullanıcısıyla (uid/gid 999) başlatınca entrypoint gosu'yu atlar.
+      # fsGroup bilinçli olarak yok: kubelet .erlang.cookie'ye grup izni ekler, Erlang
+      # "yalnızca sahibi okuyabilmeli" diyerek açılmayı reddeder.
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        runAsNonRoot: true
       initContainers:
         - name: delayed-plugin
           image: docker.io/curlimages/curl:8.11.1
