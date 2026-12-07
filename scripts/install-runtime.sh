@@ -142,15 +142,23 @@ tls_mode() {
 # Tek node VPS varsayımı: Traefik 80/443'ü hostPort ile dinler (LoadBalancer gerekmez).
 ensure_traefik() {
   kubectl get crd middlewares.traefik.io >/dev/null 2>&1 && return 0
+  if ! command -v helm >/dev/null; then
+    curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+  fi
+  # Helm kubectl'in bağlantısını bilmez (k3s'te kubectl /etc/rancher/k3s/k3s.yaml okur,
+  # KUBECONFIG boş kalır ve helm localhost:8080'e gider). kubectl'in kullandığı
+  # kubeconfig'i özel bir geçici dosyaya yazıp helm'e onu veriyoruz.
+  local kubeconfig
+  kubeconfig="$(umask 077; mktemp)"
+  kubectl config view --raw --minify > "$kubeconfig"
+  taz_helm() { helm --kubeconfig "$kubeconfig" "$@"; }
   if kubectl get deployment traefik -n kube-system >/dev/null 2>&1 \
-     && ! helm status traefik -n kube-system >/dev/null 2>&1; then
+     && ! taz_helm status traefik -n kube-system >/dev/null 2>&1; then
+    rm -f "$kubeconfig"
     echo "kube-system'de eski bir Traefik var ama traefik.io CRD'leri yok; k3s'i güncelleyin." >&2
     exit 1
   fi
   echo "Traefik bulunamadı; Helm ile kuruluyor..."
-  if ! command -v helm >/dev/null; then
-    curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
-  fi
   local args=(
     --set service.type=ClusterIP
     --set ports.web.hostPort=80
@@ -176,9 +184,14 @@ ensure_traefik() {
       --set "additionalArguments[4]=--certificatesresolvers.letsencrypt.acme.tlschallenge=true"
     )
   fi
-  helm repo add traefik https://traefik.github.io/charts >/dev/null 2>&1 || true
-  helm repo update traefik >/dev/null
-  helm upgrade --install traefik traefik/traefik -n kube-system --wait --timeout 10m "${args[@]}"
+  local status=0
+  {
+    taz_helm repo add traefik https://traefik.github.io/charts >/dev/null 2>&1 || true
+    taz_helm repo update traefik >/dev/null \
+      && taz_helm upgrade --install traefik traefik/traefik -n kube-system --wait --timeout 10m "${args[@]}"
+  } || status=$?
+  rm -f "$kubeconfig"
+  [ "$status" = 0 ] || exit "$status"
   kubectl wait --for=condition=Established crd/middlewares.traefik.io --timeout=120s
 }
 
