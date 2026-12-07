@@ -258,6 +258,28 @@ ensure_local_dns() {
   echo "CoreDNS: $domain ve *.$domain → $ip"
 }
 
+# StatefulSet controller'ı Ready olmayan bir pod'u yeni revizyonla değiştirmez
+# (OrderedReady/RollingUpdate): eski şablonla crash-loop'taki pod (ör. 1 sn probe
+# timeout'lu rabbitmq-0) sonsuza dek eski revizyonda kalır, rollout status takılır.
+# Restart sonrası Ready olmayan StatefulSet pod'ları silinir; yeni şablonla yeniden açılır.
+restart_workload() {
+  local namespace="$1" workload="$2" name replicas i ready
+  kubectl rollout restart "$workload" -n "$namespace"
+  case "$workload" in
+    statefulset/*)
+      name="${workload#statefulset/}"
+      replicas="$(kubectl get "$workload" -n "$namespace" -o jsonpath='{.spec.replicas}')"
+      for ((i = 0; i < ${replicas:-0}; i++)); do
+        ready="$(kubectl get pod "$name-$i" -n "$namespace" \
+          -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)"
+        if [ "$ready" != True ]; then
+          kubectl delete pod "$name-$i" -n "$namespace" --ignore-not-found --wait=false
+        fi
+      done
+      ;;
+  esac
+}
+
 run_kubernetes_stage() {
   local stage="$1"
   local environment="${DEPLOY_ENV:-prod}"
@@ -304,7 +326,7 @@ run_kubernetes_stage() {
       kubectl apply -f "$stage_dir/stage.yaml"
       while read -r namespace workload; do
         [ "$stage" = 2 ] && [ "$workload" = deployment/vault ] && continue
-        kubectl rollout restart "$workload" -n "$namespace"
+        restart_workload "$namespace" "$workload"
       done < "$stage_dir/workloads"
       while read -r namespace workload; do
         kubectl rollout status "$workload" -n "$namespace" --timeout="${ROLLOUT_TIMEOUT:-1200s}"
