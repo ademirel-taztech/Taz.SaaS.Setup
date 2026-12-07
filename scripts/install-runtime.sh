@@ -140,6 +140,8 @@ tls_mode() {
 # Ingress katmanı Traefik'e (traefik.io/v1alpha1 Middleware CRD'si) bağlı.
 # Cluster'da yoksa Helm ile kurulur; varsa dokunulmaz.
 # Tek node VPS varsayımı: Traefik 80/443'ü hostPort ile dinler (LoadBalancer gerekmez).
+# Chart sürümü sabit: değer şeması sürümler arasında değişiyor (ör. service.type → service.spec.type).
+TRAEFIK_CHART_VERSION=43.1.0
 ensure_traefik() {
   kubectl get crd middlewares.traefik.io >/dev/null 2>&1 && return 0
   if ! command -v helm >/dev/null; then
@@ -160,7 +162,7 @@ ensure_traefik() {
   fi
   echo "Traefik bulunamadı; Helm ile kuruluyor..."
   local args=(
-    --set service.type=ClusterIP
+    --set service.spec.type=ClusterIP
     --set ports.web.hostPort=80
     --set ports.websecure.hostPort=443
     --set ingressClass.isDefaultClass=true
@@ -188,7 +190,7 @@ ensure_traefik() {
   {
     taz_helm repo add traefik https://traefik.github.io/charts >/dev/null 2>&1 || true
     taz_helm repo update traefik >/dev/null \
-      && taz_helm upgrade --install traefik traefik/traefik -n kube-system --wait --timeout 10m "${args[@]}"
+      && taz_helm upgrade --install traefik traefik/traefik --version "$TRAEFIK_CHART_VERSION" -n kube-system --wait --timeout 10m "${args[@]}"
   } || status=$?
   rm -f "$kubeconfig"
   [ "$status" = 0 ] || exit "$status"
