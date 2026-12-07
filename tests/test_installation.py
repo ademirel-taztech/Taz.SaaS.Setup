@@ -489,5 +489,42 @@ class RabbitMqDelayedPluginTests(unittest.TestCase):
         self.assertEqual(1, stage.stage_for("ConfigMap", "rabbitmq-plugins", "taz-infra"))
 
 
+
+class SelfSignedTlsTests(unittest.TestCase):
+    def test_resolver_replaced_by_secret_with_all_hosts(self):
+        doc = (
+            "apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  annotations:\n"
+            "    traefik.ingress.kubernetes.io/router.entrypoints: websecure\n"
+            "    traefik.ingress.kubernetes.io/router.tls.certresolver: letsencrypt\n"
+            "  name: api-ingress\n  namespace: taz-prod\nspec:\n  rules:\n"
+            "  - host: api.taztech.local.tr\n    http: {}\n  - host: app.taztech.local.tr\n    http: {}\n"
+        )
+        other = "apiVersion: v1\nkind: Service\nmetadata:\n  name: x\n"
+        out = stage.selfsigned_tls("---\n" + doc + "---\n" + other)
+        self.assertNotIn("certresolver", out)
+        self.assertIn("  tls:\n  - hosts:\n    - api.taztech.local.tr\n    - app.taztech.local.tr\n"
+                      "    secretName: taz-tls\n", out)
+        self.assertIn(other, out)
+
+
+class LocalDnsAndCaTests(unittest.TestCase):
+    def test_corefile_block_is_replaced_not_duplicated(self):
+        base = ".:53 {\n    forward . /etc/resolv.conf\n}\n"
+        once = stage.corefile_with_dns(base, "taztech.local.tr", "10.0.0.5")
+        twice = stage.corefile_with_dns(once, "taztech.local.tr", "10.0.0.6")
+        self.assertEqual(twice.count(stage.DNS_BEGIN), 1)
+        self.assertIn("IN A 10.0.0.6", twice)
+        self.assertNotIn("10.0.0.5", twice)
+        self.assertTrue(twice.startswith(base))
+
+    def test_frontend_deployment_trusts_local_ca(self):
+        rendered = subprocess.run(["kubectl", "kustomize", str(ROOT / "K8S/base")],
+                                  capture_output=True, text=True, check=True).stdout
+        out = stage.selfsigned_tls(rendered)
+        for _, name, _, document in stage.resources(out):
+            if name.startswith("fe-") and "\nkind: Deployment" in "\n" + document:
+                self.assertIn("NODE_EXTRA_CA_CERTS", document)
+                self.assertIn("name: taz-local-ca", document)
+
 if __name__ == "__main__":
     unittest.main()

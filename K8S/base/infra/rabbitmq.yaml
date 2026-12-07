@@ -85,14 +85,18 @@ spec:
           livenessProbe:
             exec:
               command: ["rabbitmq-diagnostics", "-q", "ping"]
+            # rabbitmq-diagnostics her çağrıda bir Erlang VM açar; 500m CPU limitinde
+            # 1-3 sn sürer. Varsayılan 1 sn timeout yanlış alarm ve restart üretir.
             initialDelaySeconds: 60
-            periodSeconds: 15
+            periodSeconds: 30
+            timeoutSeconds: 15
             failureThreshold: 5
           readinessProbe:
             exec:
               command: ["rabbitmq-diagnostics", "-q", "ping"]
             initialDelaySeconds: 20
-            periodSeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 10
             failureThreshold: 3
           resources:
             requests:

@@ -121,6 +121,128 @@ label_data_node() {
   echo "models/ ve .data/ için node: $node"
 }
 
+base_domain() {
+  sed -n 's/^TAZ_BASE_DOMAIN=//p' .env 2>/dev/null | tail -1
+}
+
+# letsencrypt: public domain, Traefik ACME ile sertifika alır.
+# selfsigned: /etc/hosts ile çözülen yerel domain (*.local.*, .lan, .test, .internal);
+#   .data/tls altında yerel bir CA ve *.<domain> sertifikası üretilir.
+# Otomatik seçimi TAZ_TLS_MODE=letsencrypt|selfsigned ile ezebilirsiniz.
+tls_mode() {
+  if [ -n "${TAZ_TLS_MODE:-}" ]; then echo "$TAZ_TLS_MODE"; return; fi
+  case "$(base_domain)" in
+    ""|*.local|*.local.*|*.lan|*.test|*.internal|*.localhost) echo selfsigned ;;
+    *) echo letsencrypt ;;
+  esac
+}
+
+# Ingress katmanı Traefik'e (traefik.io/v1alpha1 Middleware CRD'si) bağlı.
+# Cluster'da yoksa Helm ile kurulur; varsa dokunulmaz.
+# Tek node VPS varsayımı: Traefik 80/443'ü hostPort ile dinler (LoadBalancer gerekmez).
+ensure_traefik() {
+  kubectl get crd middlewares.traefik.io >/dev/null 2>&1 && return 0
+  if kubectl get deployment traefik -n kube-system >/dev/null 2>&1 \
+     && ! helm status traefik -n kube-system >/dev/null 2>&1; then
+    echo "kube-system'de eski bir Traefik var ama traefik.io CRD'leri yok; k3s'i güncelleyin." >&2
+    exit 1
+  fi
+  echo "Traefik bulunamadı; Helm ile kuruluyor..."
+  if ! command -v helm >/dev/null; then
+    curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+  fi
+  local args=(
+    --set service.type=ClusterIP
+    --set ports.web.hostPort=80
+    --set ports.websecure.hostPort=443
+    --set ingressClass.isDefaultClass=true
+    --set "additionalArguments[0]=--entryPoints.web.http.redirections.entryPoint.to=websecure"
+    --set "additionalArguments[1]=--entryPoints.web.http.redirections.entryPoint.scheme=https"
+  )
+  if [ "$(tls_mode)" = letsencrypt ]; then
+    # E-posta: TAZ_SETUP_ACME_EMAIL ya da soru (varsayılan admin@<TAZ_BASE_DOMAIN>).
+    local domain email
+    domain="$(base_domain)"
+    email="${TAZ_SETUP_ACME_EMAIL:-}"
+    if [ -z "$email" ]; then
+      read -rp "Let's Encrypt e-postası [admin@${domain}]: " email
+      email="${email:-admin@${domain}}"
+    fi
+    args+=(
+      --set persistence.enabled=true
+      --set persistence.size=128Mi
+      --set "additionalArguments[2]=--certificatesresolvers.letsencrypt.acme.email=${email}"
+      --set "additionalArguments[3]=--certificatesresolvers.letsencrypt.acme.storage=/data/acme.json"
+      --set "additionalArguments[4]=--certificatesresolvers.letsencrypt.acme.tlschallenge=true"
+    )
+  fi
+  helm repo add traefik https://traefik.github.io/charts >/dev/null 2>&1 || true
+  helm repo update traefik >/dev/null
+  helm upgrade --install traefik traefik/traefik -n kube-system --wait --timeout 10m "${args[@]}"
+  kubectl wait --for=condition=Established crd/middlewares.traefik.io --timeout=120s
+}
+
+# selfsigned modunda: yerel CA (bir kez) + *.<domain> sertifikası, taz-prod ve taz-infra'ya
+# "taz-tls" secret'ı olarak yüklenir. Tarayıcı uyarısı istemiyorsanız .data/tls/ca.crt'yi
+# kendi bilgisayarınızda güvenilir kök sertifika olarak ekleyin.
+ensure_selfsigned_tls() {
+  [ "$(tls_mode)" = selfsigned ] || return 0
+  local domain dir=.data/tls ns
+  domain="$(base_domain)"
+  [ -n "$domain" ] || { echo "TAZ_BASE_DOMAIN boş; sertifika üretilemez" >&2; exit 1; }
+  command -v openssl >/dev/null || { echo "openssl gerekli (yerel TLS sertifikası için)" >&2; exit 1; }
+  ( umask 077; mkdir -p "$dir" )
+  if [ ! -s "$dir/ca.crt" ] || [ ! -s "$dir/ca.key" ]; then
+    openssl req -x509 -newkey rsa:4096 -nodes -sha256 -days 3650 \
+      -keyout "$dir/ca.key" -out "$dir/ca.crt" -subj "/CN=Taz.SaaS Local CA" \
+      -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
+    echo "Yerel CA üretildi: $PWD/$dir/ca.crt (tarayıcıda güvenilir yapın)"
+  fi
+  if [ "$(cat "$dir/domain" 2>/dev/null)" != "$domain" ] || [ ! -s "$dir/tls.crt" ]; then
+    openssl req -new -newkey rsa:2048 -nodes -keyout "$dir/tls.key" -out "$dir/tls.csr" \
+      -subj "/CN=$domain" 2>/dev/null
+    printf 'subjectAltName=DNS:%s,DNS:*.%s\nextendedKeyUsage=serverAuth\n' "$domain" "$domain" > "$dir/tls.ext"
+    openssl x509 -req -in "$dir/tls.csr" -CA "$dir/ca.crt" -CAkey "$dir/ca.key" -CAcreateserial \
+      -days 825 -sha256 -extfile "$dir/tls.ext" -out "$dir/tls.crt" 2>/dev/null
+    echo "$domain" > "$dir/domain"
+    echo "*.$domain için sertifika üretildi."
+  fi
+  for ns in taz-prod taz-infra; do
+    kubectl create namespace "$ns" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+    kubectl create secret tls taz-tls -n "$ns" --cert="$dir/tls.crt" --key="$dir/tls.key" \
+      --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  done
+  # Frontend pod'ları (Next.js server-side fetch) yerel CA'ya güvensin: NODE_EXTRA_CA_CERTS.
+  kubectl create configmap taz-local-ca -n taz-prod --from-file=ca.crt="$dir/ca.crt" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+}
+
+# selfsigned modunda domain /etc/hosts'ta yaşar; pod'lar onu göremez. CoreDNS'e
+# <domain> ve *.<domain> → ingress node IP'si (Traefik 443 → gateway:5000 vb.) eklenir.
+# k3s: coredns-custom ConfigMap'i (k3s Corefile'ı ezmesin diye); diğerleri: Corefile.
+ensure_local_dns() {
+  [ "$(tls_mode)" = selfsigned ] || return 0
+  local domain ip corefile patch
+  domain="$(base_domain)"
+  ip="$(kubectl get pod -n kube-system -l app.kubernetes.io/name=traefik \
+        -o jsonpath='{.items[0].status.hostIP}' 2>/dev/null || true)"
+  [ -n "$ip" ] || ip="$(kubectl get nodes \
+        -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')"
+  corefile="$(kubectl get configmap coredns -n kube-system -o jsonpath='{.data.Corefile}')"
+  if grep -q 'import /etc/coredns/custom/\*\.server' <<<"$corefile"; then
+    kubectl get configmap coredns-custom -n kube-system >/dev/null 2>&1 \
+      || kubectl create configmap coredns-custom -n kube-system >/dev/null
+    patch="$(python3 scripts/k8s-stage.py dns-patch custom "$domain" "$ip")"
+    kubectl patch configmap coredns-custom -n kube-system --type merge -p "$patch" >/dev/null
+  else
+    patch="$(python3 scripts/k8s-stage.py dns-patch corefile "$domain" "$ip" <<<"$corefile")"
+    kubectl patch configmap coredns -n kube-system --type merge -p "$patch" >/dev/null
+  fi
+  kubectl rollout restart deployment/coredns -n kube-system >/dev/null
+  kubectl rollout status deployment/coredns -n kube-system --timeout=120s
+  echo "CoreDNS: $domain ve *.$domain → $ip"
+}
+
 run_kubernetes_stage() {
   local stage="$1"
   local environment="${DEPLOY_ENV:-prod}"
@@ -128,6 +250,9 @@ run_kubernetes_stage() {
   case "$environment" in dev|prod) ;; *) echo "DEPLOY_ENV dev veya prod olmalı" >&2; exit 1 ;; esac
   case "$ACTION" in up|down|pull|ps|logs) ;; *) echo "Bilinmeyen aksiyon: $ACTION" >&2; exit 1 ;; esac
   if [ "$ACTION" = up ]; then
+    ensure_traefik
+    ensure_selfsigned_tls
+    ensure_local_dns
     DEPLOY_ENV="$environment" bash K3S/scripts/02-sync-env.sh
     label_data_node
     if [ "$stage" = 2 ]; then
@@ -141,9 +266,15 @@ run_kubernetes_stage() {
   umask 077
   local stage_dir
   stage_dir="$(mktemp -d)"
-  trap 'rm -rf "$stage_dir"' EXIT
+  # stage_dir local; EXIT trap fonksiyon dışında çalışır (set -u). Yolu şimdi göm.
+  # shellcheck disable=SC2064
+  trap "rm -rf '$stage_dir'" EXIT
   kubectl kustomize "$overlay" > "$stage_dir/rendered.yaml"
   python3 scripts/k8s-stage.py localize "$PWD/.env" "$PWD" < "$stage_dir/rendered.yaml" > "$stage_dir/all.yaml"
+  if [ "$(tls_mode)" = selfsigned ]; then
+    python3 scripts/k8s-stage.py selfsigned-tls < "$stage_dir/all.yaml" > "$stage_dir/tls.yaml"
+    mv "$stage_dir/tls.yaml" "$stage_dir/all.yaml"
+  fi
   python3 scripts/k8s-stage.py "$stage" all < "$stage_dir/all.yaml" > "$stage_dir/stage.yaml"
   python3 scripts/k8s-stage.py "$stage" workloads < "$stage_dir/all.yaml" > "$stage_dir/workloads"
   local namespace workload

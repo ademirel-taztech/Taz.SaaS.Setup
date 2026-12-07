@@ -10,7 +10,7 @@ metadata:
   name: ip-whitelist
   namespace: taz-infra
 spec:
-  ipWhiteList:
+  ipAllowList:
     sourceRange:
       - "127.0.0.1/32"
       # Aşağıdaki değerleri kendi IP adresinizle değiştirin:
