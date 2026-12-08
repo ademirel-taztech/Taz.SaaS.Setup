@@ -3,6 +3,7 @@ kind: Kustomization
 
 resources:
   - ../../base
+  - storage-route.yaml
 
 configMapGenerator:
   - name: backend-config

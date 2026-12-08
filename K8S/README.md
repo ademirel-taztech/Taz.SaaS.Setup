@@ -27,6 +27,7 @@ PostgreSQL (pgvector) ve RustFS host üzerinde çalışır. Podlardan erişilebi
 - `taztech.tr / www.taztech.tr` → fe-landing (port 3003)
 - `web.taztech.tr` → fe-web (port 3000)
 - `docs.taztech.tr` → fe-docs (port 3006)
+- `dm.taztech.tr` → host'taki RustFS (S3__ENDPOINT), yalnızca GET/HEAD (public dosya okuma)
 - `widget.taztech.tr` → fe-widget (port 3004)
 
 Vault, Seq (loglar) ve RabbitMQ yönetim arayüzü dışarı açılmaz. Sunucuda port-forward ile,

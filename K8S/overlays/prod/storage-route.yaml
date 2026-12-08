@@ -1,0 +1,58 @@
+# =============================================================
+# dm.taztech.tr → RustFS (host'ta, S3 API) — yalnızca okuma
+#
+# Backend public dosya URL'lerini S3__PUBLICENDPOINT (https://dm.<domain>)
+# altında üretir: https://dm.<domain>/<bucket>/<anahtar>. Tarayıcının bu
+# dosyalara ulaşması için Traefik dm host'unu RustFS'e iletir.
+#
+# Güvenlik: yalnızca GET ve HEAD yönlendirilir. PUT/POST/DELETE gibi yazma
+# istekleri hiçbir route'a uymaz (Traefik 404 döner), yani RustFS'in yazma
+# API'si internete açılmaz. Okuma yetkisi RustFS bucket policy'sinde kalır
+# (yalnızca public prefix anonim okunabilir). RustFS konsolu (9001) açılmaz.
+#
+# Adres: kurulumda scripts/k8s-stage.py storage-endpoint, S3__ENDPOINT'teki
+# host IP ve portu EndpointSlice'a yazar (S3_ENDPOINT_IP yer tutucusu).
+# =============================================================
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rustfs-public
+  namespace: taz-prod
+spec:
+  ports:
+    - name: http
+      port: 9000
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: rustfs-public-host
+  namespace: taz-prod
+  labels:
+    kubernetes.io/service-name: rustfs-public
+addressType: IPv4
+endpoints:
+  - addresses:
+      - S3_ENDPOINT_IP
+ports:
+  - name: http
+    port: 9000
+    protocol: TCP
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: storage-public
+  namespace: taz-prod
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - kind: Rule
+      match: Host(`dm.taztech.tr`) && (Method(`GET`) || Method(`HEAD`))
+      services:
+        - name: rustfs-public
+          port: 9000
+  tls:
+    certResolver: letsencrypt

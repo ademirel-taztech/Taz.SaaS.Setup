@@ -346,7 +346,9 @@ run_kubernetes_stage() {
   # shellcheck disable=SC2064
   trap "rm -rf '$stage_dir'" EXIT
   kubectl kustomize "$overlay" > "$stage_dir/rendered.yaml"
-  python3 scripts/k8s-stage.py localize "$PWD/.env" "$PWD" < "$stage_dir/rendered.yaml" > "$stage_dir/all.yaml"
+  python3 scripts/k8s-stage.py localize "$PWD/.env" "$PWD" < "$stage_dir/rendered.yaml" > "$stage_dir/localized.yaml"
+  # dm.<domain> (yalnızca GET/HEAD) → host'taki RustFS; adres S3__ENDPOINT'ten.
+  python3 scripts/k8s-stage.py storage-endpoint "$PWD/.env.vault.sync" < "$stage_dir/localized.yaml" > "$stage_dir/all.yaml"
   if [ "$(tls_mode)" = selfsigned ]; then
     python3 scripts/k8s-stage.py selfsigned-tls < "$stage_dir/all.yaml" > "$stage_dir/tls.yaml"
     mv "$stage_dir/tls.yaml" "$stage_dir/all.yaml"

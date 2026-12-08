@@ -52,6 +52,7 @@ def localize(content, domain, setup_root):
 
 CERT_RESOLVER = "    traefik.ingress.kubernetes.io/router.tls.certresolver: letsencrypt\n"
 TLS_SECRET = "taz-tls"
+ROUTE_CERT_RESOLVER = "    certResolver: letsencrypt\n"
 
 
 LOCAL_CA = "taz-local-ca"
@@ -82,6 +83,8 @@ def selfsigned_tls(content):
             if hosts and not re.search(r"(?m)^  tls:$", document):
                 document += "  tls:\n  - hosts:\n" + "".join(f"    - {h}\n" for h in hosts)
                 document += f"    secretName: {TLS_SECRET}\n"
+        elif re.search(r"(?m)^kind: IngressRoute$", document):
+            document = document.replace(ROUTE_CERT_RESOLVER, f"    secretName: {TLS_SECRET}\n")
         elif re.search(r"(?m)^kind: Deployment$", document) and re.search(r"(?m)^  name: fe-\S+$", document):
             document = trust_local_ca(document)
         out.append(document)
@@ -165,6 +168,52 @@ def env_value(path, key):
     return ""
 
 
+STORAGE_ROUTE = ("rustfs-public", "rustfs-public-host", "storage-public")
+STORAGE_IP_PLACEHOLDER = "S3_ENDPOINT_IP"
+
+
+def storage_address(endpoint):
+    """(IPv4, port) of the host RustFS behind S3__ENDPOINT, or None when pods cannot reach it by IP."""
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+    parsed = urlparse(endpoint)
+    if not parsed.hostname:
+        return None
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        ip = ipaddress.ip_address(socket.gethostbyname(parsed.hostname))
+    except (OSError, ValueError):
+        return None
+    if ip.version != 4 or ip.is_loopback or ip.is_unspecified:
+        return None
+    return str(ip), port
+
+
+def storage_endpoint(content, vault_sync_path):
+    """Point the dm.<domain> read-only route at the RustFS address from S3__ENDPOINT. When that
+    address is unusable (missing, loopback, unresolvable) the route is left out with a warning:
+    the rest of the installation does not depend on it."""
+    try:
+        address = storage_address(env_value(vault_sync_path, "S3__ENDPOINT").strip("\"'"))
+    except OSError:
+        address = None
+    out = []
+    for document in re.split(r"(?m)^---\s*$", content):
+        name = re.search(r"(?m)^  name: (\S+)$", document)
+        if name and name[1] in STORAGE_ROUTE and re.search(r"(?m)^  namespace: taz-prod$", document):
+            if address is None:
+                continue
+            if re.search(r"(?m)^kind: EndpointSlice$", document):
+                document = document.replace(STORAGE_IP_PLACEHOLDER, address[0])
+                document = re.sub(r"(?m)^(  port: )\d+$", rf"\g<1>{address[1]}", document)
+        out.append(document)
+    if address is None:
+        print("UYARI: S3__ENDPOINT'ten RustFS IP adresi çıkarılamadı; dm.<domain> yönlendirmesi kurulmadı.",
+              file=sys.stderr)
+    return "---".join(out)
+
+
 def select(content, stage, mode):
     for kind, name, namespace, document in resources(content):
         if stage_for(kind, name, namespace) != stage:
@@ -198,6 +247,8 @@ if __name__ == "__main__":
         sys.stdout.write(apparmor_unconfined(sys.stdin.read()))
     elif sys.argv[1] == "selfsigned-tls":
         sys.stdout.write(selfsigned_tls(sys.stdin.read()))
+    elif sys.argv[1] == "storage-endpoint":
+        sys.stdout.write(storage_endpoint(sys.stdin.read(), sys.argv[2]))
     elif sys.argv[1] == "localize":
         sys.stdout.write(localize(sys.stdin.read(), env_value(sys.argv[2], "TAZ_BASE_DOMAIN"), sys.argv[3]))
     else:
