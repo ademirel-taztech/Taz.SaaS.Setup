@@ -127,6 +127,45 @@ class InstallationTests(unittest.TestCase):
                     self.assertNotIn(kind, ("Namespace", "PersistentVolumeClaim", "Secret", "ConfigMap"))
 
 
+    def test_storage_route_is_read_only_and_points_at_the_host_rustfs(self):
+        rendered = subprocess.check_output(["kubectl", "kustomize", str(self.prepare())], text=True)
+        with contextlib.redirect_stderr(io.StringIO()):
+            routed = stage.storage_endpoint(stage.localize(rendered, "taztechnology.tr", ""),
+                                            str(self.root / ".env.vault.sync"))
+        docs = {(kind, name): doc for kind, name, _, doc in stage.resources(routed)}
+        route = docs["IngressRoute", "storage-public"]
+        self.assertEqual(["Host(`dm.taztechnology.tr`) && (Method(`GET`) || Method(`HEAD`))"],
+                         re.findall(r"match: (.+)", route))
+        self.assertIn("certResolver: letsencrypt", route)
+        endpoint = docs["EndpointSlice", "rustfs-public-host"]
+        self.assertIn("- 10.0.0.10\n", endpoint)
+        self.assertNotIn(stage.STORAGE_IP_PLACEHOLDER, routed)
+        self.assertEqual(2, stage.stage_for("IngressRoute", "storage-public", "taz-prod"))
+        local = stage.selfsigned_tls(routed)
+        route = {(k, n): d for k, n, _, d in stage.resources(local)}["IngressRoute", "storage-public"]
+        self.assertIn("secretName: taz-tls", route)
+        self.assertNotIn("certResolver", route)
+
+    def test_storage_route_follows_the_endpoint_port_and_is_dropped_when_unusable(self):
+        rendered = subprocess.check_output(["kubectl", "kustomize", str(self.prepare())], text=True)
+        source = self.root / ".env.vault.sync"
+        content = source.read_text()
+        source.write_text(content.replace("S3__ENDPOINT=http://10.0.0.10:9000", 'S3__ENDPOINT="http://10.0.0.11:9100"'))
+        with contextlib.redirect_stderr(io.StringIO()):
+            routed = stage.storage_endpoint(rendered, str(source))
+        endpoint = {(k, n): d for k, n, _, d in stage.resources(routed)}["EndpointSlice", "rustfs-public-host"]
+        self.assertIn("- 10.0.0.11\n", endpoint)
+        self.assertIn("port: 9100\n", endpoint)
+        for value in ("http://127.0.0.1:9000", "http://rustfs.invalid:9000"):
+            source.write_text(content.replace("S3__ENDPOINT=http://10.0.0.10:9000", f"S3__ENDPOINT={value}"))
+            warning = io.StringIO()
+            with contextlib.redirect_stderr(warning):
+                routed = stage.storage_endpoint(rendered, str(source))
+            names = {name for _, name, _, _ in stage.resources(routed)}
+            self.assertFalse(names & set(stage.STORAGE_ROUTE), value)
+            self.assertIn("dm.<domain>", warning.getvalue())
+            self.assertIn("gateway", names)
+
     def test_entrypoints_dispatch_all_four_modes(self):
         overlay = self.prepare()
         rendered = subprocess.check_output(["kubectl", "kustomize", str(overlay)], text=True)
