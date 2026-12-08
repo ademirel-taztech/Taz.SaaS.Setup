@@ -180,6 +180,11 @@ if '-f' in a and a[a.index('-f') + 1] == '-':
         self.assertLess(calls.index('base/namespaces.yaml'), calls.index('get secret ghcr-registry'))
         self.assertLess(calls.index('rollout status deployment/vault'),
                         calls.index('rollout restart deployment/platform-control-plane'))
+        # Model services are started but never block the install on a rollout wait.
+        for model in ('embedding', 'slm', 'guardrail', 'speech'):
+            self.assertIn(f'rollout restart deployment/{model}', calls)
+            self.assertNotIn(f'rollout status deployment/{model} ', calls)
+        self.assertIn('rollout status deployment/agent ', calls)
 
 
 ANSWERS = {
