@@ -1,4 +1,4 @@
-# Frontend: Widget — Port 3004
+# Frontend: Widget — Service port 3004, container 80 (imaj: nginx varsayılan portu)
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -25,20 +25,20 @@ spec:
         - name: fe-widget
           image: ghcr.io/ademirel-taztech/taz-widget:latest
           ports:
-            - containerPort: 3004
+            - containerPort: 80
           envFrom:
             - configMapRef:
                 name: frontend-config
           livenessProbe:
             httpGet:
               path: /
-              port: 3004
+              port: 80
             initialDelaySeconds: 30
             periodSeconds: 15
           readinessProbe:
             httpGet:
               path: /
-              port: 3004
+              port: 80
             initialDelaySeconds: 10
             periodSeconds: 5
           resources:
@@ -59,4 +59,4 @@ spec:
     app: fe-widget
   ports:
     - port: 3004
-      targetPort: 3004
+      targetPort: 80

@@ -629,6 +629,18 @@ class SingleNodeRolloutTests(unittest.TestCase):
         self.assertEqual(result, stage.single_node(result))
 
 
+class FrontendPortTests(unittest.TestCase):
+    # Ports the Taz.SaaS.Frontends images listen on (package.json `next start -p`, widget: nginx default).
+    IMAGE_PORTS = {"fe-web": 3000, "fe-app": 3001, "fe-admin": 3002, "fe-landing": 3005, "fe-widget": 80}
+
+    def test_container_probes_and_service_target_use_the_port_the_image_listens_on(self):
+        for name, port in self.IMAGE_PORTS.items():
+            content = (ROOT / f"K8S/base/frontend/{name}.yaml").read_text()
+            self.assertEqual([port], [int(p) for p in re.findall(r"containerPort: (\d+)", content)], name)
+            self.assertEqual([port, port], [int(p) for p in re.findall(r"(?m)^              port: (\d+)$", content)], name)
+            self.assertEqual([port], [int(p) for p in re.findall(r"targetPort: (\d+)", content)], name)
+
+
 class AppArmorSignalTests(unittest.TestCase):
     def test_workloads_run_unconfined_and_keep_existing_security_context(self):
         content = (
