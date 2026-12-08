@@ -88,6 +88,23 @@ def selfsigned_tls(content):
     return "---".join(out)
 
 
+SINGLE_NODE_STRATEGY = ("  strategy:\n    rollingUpdate:\n      maxSurge: 0\n      maxUnavailable: 1\n"
+                        "    type: RollingUpdate\n")
+
+
+def single_node(content):
+    """One node has no spare CPU for a second copy of every pod during a restart: replace the old
+    pod first (maxSurge 0) instead of surging. Deployments with an explicit strategy keep it."""
+    out = []
+    for document in re.split(r"(?m)^---\s*$", content):
+        if re.search(r"(?m)^kind: Deployment$", document) and not re.search(r"(?m)^  strategy:$", document):
+            if len(re.findall(r"(?m)^  template:$", document)) != 1:
+                raise SystemExit("single_node: beklenmeyen Deployment yapısı")
+            document = re.sub(r"(?m)^  template:$", SINGLE_NODE_STRATEGY + "  template:", document, count=1)
+        out.append(document)
+    return "---".join(out)
+
+
 DNS_BEGIN = "# taz-local-dns begin"
 DNS_END = "# taz-local-dns end"
 
@@ -140,6 +157,8 @@ if __name__ == "__main__":
         else:
             data = {"Corefile": corefile_with_dns(sys.stdin.read(), domain, ip)}
         print(json.dumps({"data": data}))
+    elif sys.argv[1] == "single-node":
+        sys.stdout.write(single_node(sys.stdin.read()))
     elif sys.argv[1] == "selfsigned-tls":
         sys.stdout.write(selfsigned_tls(sys.stdin.read()))
     elif sys.argv[1] == "localize":

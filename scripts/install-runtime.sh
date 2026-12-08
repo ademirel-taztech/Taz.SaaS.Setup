@@ -319,6 +319,12 @@ run_kubernetes_stage() {
     python3 scripts/k8s-stage.py selfsigned-tls < "$stage_dir/all.yaml" > "$stage_dir/tls.yaml"
     mv "$stage_dir/tls.yaml" "$stage_dir/all.yaml"
   fi
+  # Tek node'da yeniden başlatma sırasında her servisin ikinci kopyasına CPU yetmez:
+  # önce eski pod kapanır, sonra yenisi açılır (maxSurge 0).
+  if [ "$(kubectl get nodes --no-headers 2>/dev/null | wc -l | tr -d ' ')" = 1 ]; then
+    python3 scripts/k8s-stage.py single-node < "$stage_dir/all.yaml" > "$stage_dir/single.yaml"
+    mv "$stage_dir/single.yaml" "$stage_dir/all.yaml"
+  fi
   python3 scripts/k8s-stage.py "$stage" all < "$stage_dir/all.yaml" > "$stage_dir/stage.yaml"
   python3 scripts/k8s-stage.py "$stage" workloads < "$stage_dir/all.yaml" > "$stage_dir/workloads"
   local namespace workload
