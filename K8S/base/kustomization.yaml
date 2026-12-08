@@ -43,6 +43,7 @@ resources:
   - frontend/fe-admin.yaml
   - frontend/fe-landing.yaml
   - frontend/fe-widget.yaml
+  - frontend/fe-docs.yaml
 
   # ── Ingress ─────────────────────────────────────────────────
   - ingress/ingress.yaml

@@ -634,7 +634,7 @@ class SingleNodeRolloutTests(unittest.TestCase):
 
 class PublicIngressTests(unittest.TestCase):
     PUBLIC_HOSTS = ["taztech.tr", "www.taztech.tr", "app.taztech.tr", "admin.taztech.tr",
-                    "web.taztech.tr", "widget.taztech.tr", "api.taztech.tr"]
+                    "web.taztech.tr", "widget.taztech.tr", "docs.taztech.tr", "api.taztech.tr"]
 
     def test_only_the_applications_are_exposed(self):
         hosts = []
@@ -660,7 +660,8 @@ class PublicIngressTests(unittest.TestCase):
 
 class FrontendPortTests(unittest.TestCase):
     # Ports the Taz.SaaS.Frontends images listen on (package.json `next start -p`, widget: nginx default).
-    IMAGE_PORTS = {"fe-web": 3000, "fe-app": 3001, "fe-admin": 3002, "fe-landing": 3005, "fe-widget": 80}
+    IMAGE_PORTS = {"fe-web": 3000, "fe-app": 3001, "fe-admin": 3002, "fe-landing": 3005, "fe-widget": 80,
+                   "fe-docs": 3006}
 
     def test_container_probes_and_service_target_use_the_port_the_image_listens_on(self):
         for name, port in self.IMAGE_PORTS.items():
