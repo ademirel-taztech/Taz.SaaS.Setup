@@ -114,6 +114,32 @@ def single_node(content):
     return "---".join(out)
 
 
+APPARMOR_UNCONFINED = "        appArmorProfile:\n          type: Unconfined\n"
+
+
+def apparmor_unconfined(content):
+    """Ubuntu 25.04+ (kernel.apparmor_restrict_unprivileged_unconfined=1) labels container processes
+    `cri-containerd.apparmor.d//&unconfined`, which k3s's generated profile does not accept as a
+    signal peer: a process cannot even signal itself. A crashing .NET service then cannot deliver
+    its own SIGABRT and spins in abort() at its CPU limit instead of exiting. Run the pods without
+    that profile on such hosts."""
+    out = []
+    for document in re.split(r"(?m)^---\s*$", content):
+        if re.search(r"(?m)^kind: (Deployment|StatefulSet)$", document):
+            pod_spec = re.findall(r"(?m)^  template:\n(?:    .*\n)*?    spec:\n", document)
+            if len(pod_spec) != 1:
+                raise SystemExit("apparmor_unconfined: beklenmeyen pod şablonu yapısı")
+            if "\n        appArmorProfile:\n" not in document:
+                if re.search(r"(?m)^      securityContext:$", document):
+                    document = re.sub(r"(?m)^      securityContext:\n", "      securityContext:\n" + APPARMOR_UNCONFINED,
+                                      document, count=1)
+                else:
+                    document = document.replace(pod_spec[0], pod_spec[0] + "      securityContext:\n"
+                                                + APPARMOR_UNCONFINED, 1)
+        out.append(document)
+    return "---".join(out)
+
+
 DNS_BEGIN = "# taz-local-dns begin"
 DNS_END = "# taz-local-dns end"
 
@@ -168,6 +194,8 @@ if __name__ == "__main__":
         print(json.dumps({"data": data}))
     elif sys.argv[1] == "single-node":
         sys.stdout.write(single_node(sys.stdin.read()))
+    elif sys.argv[1] == "apparmor-unconfined":
+        sys.stdout.write(apparmor_unconfined(sys.stdin.read()))
     elif sys.argv[1] == "selfsigned-tls":
         sys.stdout.write(selfsigned_tls(sys.stdin.read()))
     elif sys.argv[1] == "localize":
