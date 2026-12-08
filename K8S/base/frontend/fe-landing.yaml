@@ -1,4 +1,4 @@
-# Frontend: Landing — Port 3003
+# Frontend: Landing — Service port 3003, container 3005 (imaj: next start -p 3005)
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -25,20 +25,20 @@ spec:
         - name: fe-landing
           image: ghcr.io/ademirel-taztech/taz-landing:latest
           ports:
-            - containerPort: 3003
+            - containerPort: 3005
           envFrom:
             - configMapRef:
                 name: frontend-config
           livenessProbe:
             httpGet:
               path: /
-              port: 3003
+              port: 3005
             initialDelaySeconds: 30
             periodSeconds: 15
           readinessProbe:
             httpGet:
               path: /
-              port: 3003
+              port: 3005
             initialDelaySeconds: 10
             periodSeconds: 5
           resources:
@@ -59,4 +59,4 @@ spec:
     app: fe-landing
   ports:
     - port: 3003
-      targetPort: 3003
+      targetPort: 3005
