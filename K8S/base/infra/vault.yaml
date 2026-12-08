@@ -75,20 +75,24 @@ spec:
             periodSeconds: 15
             timeoutSeconds: 5
             failureThreshold: 6
+          # Tüm servisler aynı anda açılırken her biri Vault'tan ~200 secret çeker; 1 sn'lik
+          # varsayılan timeout'ta Vault Service endpoint'lerinden düşüyor, açılan servisler
+          # zaman aşımıyla çöküp yeniden deniyor ve yük katlanıyordu.
           readinessProbe:
             httpGet:
               path: /health
               port: 5001
             initialDelaySeconds: 15
             periodSeconds: 5
-            failureThreshold: 3
+            timeoutSeconds: 5
+            failureThreshold: 6
           resources:
             requests:
               memory: "128Mi"
               cpu: "100m"
             limits:
               memory: "512Mi"
-              cpu: "500m"
+              cpu: "2000m"
       volumes:
         - name: data
           hostPath:

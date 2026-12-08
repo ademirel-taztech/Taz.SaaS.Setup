@@ -41,6 +41,14 @@ spec:
                 name: backend-config
             - secretRef:
                 name: backend-secret
+          # İlk açılışta migration/seed ve Vault'tan config çekme, tüm servisler aynı anda
+          # başlarken dakikalar sürebilir; startupProbe bitene kadar liveness pod'u öldürmez.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 5006
+            periodSeconds: 10
+            failureThreshold: 60
           livenessProbe:
             httpGet:
               path: /health

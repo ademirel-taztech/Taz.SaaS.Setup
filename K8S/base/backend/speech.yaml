@@ -1,6 +1,6 @@
 # Speech Service (STT/TTS) — Port 5023 (Python/FastAPI, .NET DEĞİL)
 # Diğer AI inference servislerinin (guardrail/embedding/slm) aksine gateway route'u
-# VARDIR (/api/ai/speech/**) ve Vault kullanmaz — bkz. docker-compose.apps.yml yorumu.
+# VARDIR (/api/ai/speech/**). Ayarlarını açılışta Vault'tan okur (docker-compose.apps.yml ile aynı).
 # NOT: Model dosyaları docker-compose.apps.yml'de ./models/whisper-small ve ./models/piper
 # bind-mount ile gelir; Dockerfile modelleri image'a gömmüyor. Bu node'da
 # /opt/taz-saas/models/whisper-small ve /opt/taz-saas/models/piper doldurulmuş olmalı
@@ -39,6 +39,14 @@ spec:
           env:
             - name: PIPER_MODEL_PATH
               value: "/app/models/piper/tr_TR-dfki-medium.onnx"
+          # Speech kendi ayarlarını açılışta Vault'tan okur (src/AI/Speech/vault_config.py):
+          # Vault__ServiceUrl / Vault__InternalApiKey / ASPNETCORE_ENVIRONMENT diğer backend
+          # servisleri gibi backend-config + backend-secret'tan gelir.
+          envFrom:
+            - configMapRef:
+                name: backend-config
+            - secretRef:
+                name: backend-secret
           volumeMounts:
             - name: whisper-model
               mountPath: /app/models/whisper-small
