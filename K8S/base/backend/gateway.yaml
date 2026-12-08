@@ -79,16 +79,27 @@ spec:
                 name: backend-config
             - secretRef:
                 name: backend-secret
+          # İlk açılışta migration/seed ve Vault'tan config çekme, tüm servisler aynı anda
+          # başlarken dakikalar sürebilir; startupProbe bitene kadar liveness pod'u öldürmez.
+          # /health tüm downstream servisleri (payment, workflow...) içerir; biri açılmamışsa
+          # 503 döner ve gateway'i yeniden başlatır / trafikten çıkarırdı. /health/live yalnızca
+          # gateway sürecinin ayakta olduğunu söyler (Program.cs: Predicate = _ => false).
+          startupProbe:
+            httpGet:
+              path: /health/live
+              port: 5000
+            periodSeconds: 10
+            failureThreshold: 60
           livenessProbe:
             httpGet:
-              path: /health
+              path: /health/live
               port: 5000
             initialDelaySeconds: 30
             periodSeconds: 15
             failureThreshold: 3
           readinessProbe:
             httpGet:
-              path: /health
+              path: /health/live
               port: 5000
             initialDelaySeconds: 15
             periodSeconds: 5

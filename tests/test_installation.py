@@ -629,6 +629,31 @@ class SingleNodeRolloutTests(unittest.TestCase):
         self.assertEqual(result, stage.single_node(result))
 
 
+class StartupStormTests(unittest.TestCase):
+    def test_every_backend_container_with_liveness_has_a_startup_window(self):
+        for path in sorted((ROOT / "K8S/base/backend").glob("*.yaml")):
+            content = path.read_text()
+            # HTTP liveness can fail while the service is still starting; the connector worker's
+            # process-alive (exec pgrep) liveness cannot, so it needs no startup window.
+            http_liveness = content.count("livenessProbe:\n            httpGet:")
+            self.assertEqual(http_liveness, content.count("startupProbe:"), path.name)
+
+    def test_gateway_probes_do_not_depend_on_downstream_services(self):
+        content = (ROOT / "K8S/base/backend/gateway.yaml").read_text()
+        self.assertEqual(3, content.count("path: /health/live"))
+        self.assertNotIn("path: /health\n", content)
+
+    def test_speech_gets_vault_bootstrap_env(self):
+        content = (ROOT / "K8S/base/backend/speech.yaml").read_text()
+        self.assertIn("name: backend-config", content)
+        self.assertIn("name: backend-secret", content)
+
+    def test_vault_readiness_tolerates_startup_load(self):
+        content = (ROOT / "K8S/base/infra/vault.yaml").read_text()
+        readiness = re.search(r"(?ms)^          readinessProbe:\n(.*?)^          \S", content)[1]
+        self.assertIn("timeoutSeconds: 5", readiness)
+
+
 class ProbeTimingTests(unittest.TestCase):
     def test_model_services_get_startup_window_before_liveness(self):
         for name, port in (("embedding", 5021), ("slm", 5022), ("guardrail", 5020), ("speech", 5023)):
