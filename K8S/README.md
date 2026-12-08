@@ -27,9 +27,17 @@ PostgreSQL (pgvector) ve RustFS host üzerinde çalışır. Podlardan erişilebi
 - `taztech.tr / www.taztech.tr` → fe-landing (port 3003)
 - `web.taztech.tr` → fe-web (port 3000)
 - `widget.taztech.tr` → fe-widget (port 3004)
-- `vault.taztech.tr` → vault (port 5001) ⚠️ IP whitelist
-- `logs.taztech.tr` → seq (port 80) ⚠️ IP whitelist
-- `mq.taztech.tr` → rabbitmq management (port 15672) ⚠️ IP whitelist
+
+Vault, Seq (loglar) ve RabbitMQ yönetim arayüzü dışarı açılmaz. Sunucuda port-forward ile,
+yalnızca sunucunun kendisinden (127.0.0.1) erişilir:
+
+```bash
+sudo kubectl -n taz-infra port-forward svc/seq 5341:80          # http://127.0.0.1:5341
+sudo kubectl -n taz-infra port-forward svc/rabbitmq 15672:15672 # http://127.0.0.1:15672
+sudo kubectl -n taz-infra port-forward svc/vault 5001:5001      # http://127.0.0.1:5001
+```
+
+Kendi bilgisayarınızdan açmak için SSH tüneli: `ssh -L 5341:127.0.0.1:5341 <kullanıcı>@<sunucu>`
 
 ---
 
@@ -104,30 +112,16 @@ kubectl create secret tls taz-tls-prod \
   --cert=path/to/tls.crt \
   --key=path/to/tls.key \
   -n taz-prod
-
-kubectl create secret tls taz-tls-infra \
-  --cert=path/to/tls.crt \
-  --key=path/to/tls.key \
-  -n taz-infra
 ```
 
-### Adım 5: IP Whitelist ayarla
-
-`overlays/prod/patches/ip-whitelist-prod.yaml` dosyasında ofis/VPN IP'nizi ekleyin:
-```yaml
-sourceRange:
-  - "127.0.0.1/32"
-  - "YOUR_OFFICE_IP/32"   # ← kendi IP'niz
-```
-
-### Adım 6: RabbitMQ delayed plugin
+### Adım 5: RabbitMQ delayed plugin
 
 Ayrı bir imaj push'u gerekmez. `base/infra/rabbitmq.yaml` resmi `rabbitmq:3.13-management`
 imajını kullanır; init container delayed-message plugin'ini
 `docker/rabbitmq-delayed/Dockerfile` ile aynı sürüm ve sha256 doğrulamasıyla indirir.
 Ayrıntı: `K3S/README.md` → "RabbitMQ delayed-message plugin".
 
-### Adım 7: Deploy et
+### Adım 6: Deploy et
 
 ```bash
 export KUBECONFIG=~/.kube/taz-k3s.yaml
@@ -235,8 +229,7 @@ infra/k8s/
 │   │   ├── fe-landing.yaml        # Port 3003
 │   │   └── fe-widget.yaml         # Port 3004
 │   └── ingress/
-│       ├── ingress.yaml           # Traefik ingress kuralları
-│       └── ip-whitelist-middleware.yaml
+│       └── ingress.yaml           # Traefik ingress kuralları
 ├── overlays/
 │   ├── dev/                       # Dev ortam override'ları
 │   │   ├── kustomization.yaml
@@ -250,8 +243,7 @@ infra/k8s/
 │       ├── .env.secrets           # Gerçek secrets (gitignore!)
 │       └── patches/
 │           ├── tls-letsencrypt.yaml  # Let's Encrypt TLS patch
-│           ├── tls-manual.yaml       # Manuel sertifika TLS patch
-│           └── ip-whitelist-prod.yaml
+│           └── tls-manual.yaml       # Manuel sertifika TLS patch
 ├── scripts/
 │   ├── vps-setup.sh               # K3s + Traefik kurulumu
 │   ├── install.sh                 # İlk kurulum
@@ -407,7 +399,7 @@ psql -h "$PGHOST" -U ademirel -c "\l+"
 ```
 
 ### Log temizleme (Seq)
-Seq logları `seq-data` PVC'de tutulur. Seq UI'dan (logs.taztech.tr) retention policy ayarlayın.
+Seq logları `seq-data` PVC'de tutulur. Seq UI'dan (port-forward, yukarıya bakın) retention policy ayarlayın.
 
 ### Yedekleme
 

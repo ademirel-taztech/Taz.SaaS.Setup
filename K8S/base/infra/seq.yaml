@@ -1,6 +1,6 @@
 # =============================================================
 # Seq — Structured Log Aggregation — taz-infra namespace
-# UI: logs.taztech.tr (Ingress üzerinden)
+# UI: dışarı açık değil; sunucuda kubectl port-forward ile (K8S/README.md)
 # Ingestion: http://seq.taz-infra.svc.cluster.local:5341
 # =============================================================
 ---

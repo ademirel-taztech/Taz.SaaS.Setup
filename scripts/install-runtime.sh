@@ -149,7 +149,12 @@ tls_mode() {
 # Chart sürümü sabit: değer şeması sürümler arasında değişiyor (ör. service.type → service.spec.type).
 TRAEFIK_CHART_VERSION=43.1.0
 ensure_traefik() {
-  kubectl get crd middlewares.traefik.io >/dev/null 2>&1 && return 0
+  # CRD'ler tek başına Traefik'in çalıştığını göstermez: k3s'in kendi Traefik'i kapatılınca
+  # (config.yaml: disable: traefik) CRD'ler kalır ama 80/443'ü dinleyen pod kalmaz.
+  if kubectl get deployment -A -l app.kubernetes.io/name=traefik -o name 2>/dev/null | grep -q . \
+     && kubectl get crd middlewares.traefik.io >/dev/null 2>&1; then
+    return 0
+  fi
   if ! command -v helm >/dev/null; then
     curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
   fi
@@ -368,6 +373,9 @@ run_kubernetes_stage() {
         kubectl apply -f "$stage_dir/vault.yaml"
         kubectl rollout restart deployment/vault -n taz-infra
         kubectl rollout status deployment/vault -n taz-infra --timeout=600s
+        # Eski kurulumlar Vault/Seq/RabbitMQ arayüzlerini ingress ile dışarı açıyordu; kaldır.
+        kubectl delete ingress internal-ingress -n taz-infra --ignore-not-found
+        kubectl delete middlewares.traefik.io ip-whitelist -n taz-infra --ignore-not-found
       fi
       kubectl apply -f "$stage_dir/stage.yaml"
       while read -r namespace workload; do

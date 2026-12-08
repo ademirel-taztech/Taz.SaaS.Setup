@@ -19,7 +19,7 @@ def resources(content):
 def stage_for(kind, name, namespace):
     if kind == "Namespace":
         return 0
-    if name in ("vault", "vault-config", "vault-secret", "internal-ingress"):
+    if name in ("vault", "vault-config", "vault-secret"):
         return 2
     if namespace == "taz-infra":
         return 1
