@@ -16,7 +16,7 @@ PostgreSQL (pgvector) ve RustFS host üzerinde çalışır. Podlardan erişilebi
 │    analytics →                                              │
 │      agent →                                               │
 │        gateway                                              │
-│  fe-web + fe-app + fe-admin + fe-landing + fe-widget        │
+│  fe-web + fe-app + fe-admin + fe-landing + fe-widget + fe-docs        │
 └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -26,6 +26,7 @@ PostgreSQL (pgvector) ve RustFS host üzerinde çalışır. Podlardan erişilebi
 - `admin.taztech.tr` → fe-admin (port 3002)
 - `taztech.tr / www.taztech.tr` → fe-landing (port 3003)
 - `web.taztech.tr` → fe-web (port 3000)
+- `docs.taztech.tr` → fe-docs (port 3006)
 - `widget.taztech.tr` → fe-widget (port 3004)
 
 Vault, Seq (loglar) ve RabbitMQ yönetim arayüzü dışarı açılmaz. Sunucuda port-forward ile,
@@ -227,7 +228,8 @@ infra/k8s/
 │   │   ├── fe-app.yaml            # Port 3001
 │   │   ├── fe-admin.yaml          # Port 3002
 │   │   ├── fe-landing.yaml        # Port 3003
-│   │   └── fe-widget.yaml         # Port 3004
+│   │   ├── fe-widget.yaml         # Port 3004
+│   │   └── fe-docs.yaml           # Port 3006
 │   └── ingress/
 │       └── ingress.yaml           # Traefik ingress kuralları
 ├── overlays/
@@ -308,7 +310,7 @@ initContainer'lar sayesinde K8s boot sırası otomatik yönetilir:
        ↓
 7. gateway (tüm backend servisleri bekler — EN SON)
        
-   [paralel] fe-web + fe-app + fe-admin + fe-landing + fe-widget
+   [paralel] fe-web + fe-app + fe-admin + fe-landing + fe-widget + fe-docs
 ```
 
 ---

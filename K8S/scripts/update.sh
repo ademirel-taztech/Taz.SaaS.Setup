@@ -42,7 +42,7 @@ K8S_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OVERLAY_DIR="${K8S_DIR}/overlays/${ENV}"
 
 BACKEND_SVCS="vault identity payment content bcm llmgateway prompt knowledge toolregistry conversation agent analytics gateway"
-FRONTEND_APPS="fe-web fe-app fe-admin fe-landing fe-widget"
+FRONTEND_APPS="fe-web fe-app fe-admin fe-landing fe-widget fe-docs"
 
 echo "╔══════════════════════════════════════════════════════╗"
 echo "║  Taz.SaaS — Güncelleme (ENV=${ENV}, TAG=${TAG})   ║"

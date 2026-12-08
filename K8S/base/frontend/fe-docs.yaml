@@ -1,0 +1,59 @@
+# Frontend: Docs (Docusaurus, apps/taz-docs) — Port 3006
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fe-docs
+  namespace: taz-prod
+  labels:
+    app: fe-docs
+    tier: frontend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fe-docs
+  template:
+    metadata:
+      labels:
+        app: fe-docs
+        tier: frontend
+    spec:
+      imagePullSecrets:
+        - name: ghcr-registry
+      containers:
+        - name: fe-docs
+          image: ghcr.io/ademirel-taztech/taz-docs:latest
+          ports:
+            - containerPort: 3006
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 3006
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 3006
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "50m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fe-docs
+  namespace: taz-prod
+spec:
+  selector:
+    app: fe-docs
+  ports:
+    - port: 3006
+      targetPort: 3006

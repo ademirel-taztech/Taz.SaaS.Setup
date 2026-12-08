@@ -11,6 +11,7 @@
 #   admin.taztech.tr            → Admin Panel
 #   web.taztech.tr              → Web
 #   widget.taztech.tr           → Widget embed
+#   docs.taztech.tr             → Docs (Docusaurus)
 #   api.taztech.tr              → API Gateway
 #
 # Vault, Seq ve RabbitMQ yönetim arayüzü dışarı açılmaz; yalnızca sunucudan
@@ -110,3 +111,13 @@ spec:
                 name: fe-widget
                 port:
                   number: 3004
+    - host: docs.taztech.tr
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: fe-docs
+                port:
+                  number: 3006
