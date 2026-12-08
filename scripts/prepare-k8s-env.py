@@ -34,12 +34,17 @@ def prepare(root, environment):
     bootstrap = dict(ASPNETCORE_ENVIRONMENT=runtime, DOTNET_ENVIRONMENT=runtime,
                      VAULT_DEFAULT_ENV=environment, VAULT__ENVIRONMENT=environment,
                      VAULT_SERVICE_URL="http://vault.taz-infra.svc.cluster.local:5001")
+    # .NET reads Vault:ServiceUrl / Vault:InternalApiKey (env: Vault__ServiceUrl /
+    # Vault__InternalApiKey); docker-compose maps them from VAULT_* in its environment
+    # blocks, Kubernetes envFrom has no such mapping, so write the .NET names here.
+    bootstrap["VAULT__SERVICEURL"] = bootstrap["VAULT_SERVICE_URL"]
     services.update(bootstrap)
-    vault = {**services, **sync, **bootstrap}
-    config.update(bootstrap)
     api_key = services.get("VAULT_INTERNAL_API_KEY", "")
-    if not api_key or vault.get("VAULT_INTERNAL_API_KEY") != api_key:
+    if not api_key or sync.get("VAULT_INTERNAL_API_KEY", api_key) != api_key:
         raise ValueError("Set matching VAULT_INTERNAL_API_KEY in .env.services and .env.vault.sync")
+    services["VAULT__INTERNALAPIKEY"] = api_key
+    vault = {**services, **sync, **bootstrap, "VAULT__INTERNALAPIKEY": api_key}
+    config.update(bootstrap)
     for target, source in (("RABBITMQ_DEFAULT_USER", "RABBITMQ__USERNAME"),
                            ("RABBITMQ_DEFAULT_PASS", "RABBITMQ__PASSWORD")):
         infra.setdefault(target, infra.get(source, ""))

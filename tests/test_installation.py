@@ -70,6 +70,17 @@ class InstallationTests(unittest.TestCase):
         self.assertEqual("prod", vault["VAULT_DEFAULT_ENV"])
         self.assertEqual(0o600, (overlay / "vault.secrets.env").stat().st_mode & 0o777)
 
+    def test_vault_bootstrap_uses_dotnet_configuration_names(self):
+        overlay = self.prepare()
+        for name in ("vault.secrets.env", "backend.secrets.env"):
+            values = prep.read_env(overlay / name)
+            self.assertEqual("test-api-key", values["VAULT__INTERNALAPIKEY"])
+            self.assertEqual("http://vault.taz-infra.svc.cluster.local:5001", values["VAULT__SERVICEURL"])
+        config = prep.read_env(overlay / ".env.config")
+        self.assertEqual("http://vault.taz-infra.svc.cluster.local:5001", config["VAULT__SERVICEURL"])
+        self.assertNotIn("VAULT__INTERNALAPIKEY", config)
+        self.assertNotIn("test-api-key", (overlay / ".env.config").read_text())
+
     def test_retry_removes_deleted_keys(self):
         overlay = self.prepare()
         source = self.root / ".env.vault.sync"
