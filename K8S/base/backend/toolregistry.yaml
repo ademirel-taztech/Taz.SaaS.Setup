@@ -21,6 +21,9 @@ spec:
         app: toolregistry
         tier: ai
     spec:
+      # Uygulama PID 1 olmasın: PID 1 SIGABRT'yi yok sayar, çöken .NET süreci
+      # (ARM64) abort() içinde CPU yakarak asılı kalır. pause PID 1 olur.
+      shareProcessNamespace: true
       # Host'taki Setup dizinindeki models/ ve .data/ yalnızca bu node'da var;
       # etiketi kurulum betiği koyar (scripts/install-runtime.sh → label_data_node).
       nodeSelector:

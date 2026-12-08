@@ -653,6 +653,13 @@ class StartupStormTests(unittest.TestCase):
         readiness = re.search(r"(?ms)^          readinessProbe:\n(.*?)^          \S", content)[1]
         self.assertIn("timeoutSeconds: 5", readiness)
 
+    def test_application_is_never_pid_1(self):
+        # PID 1 ignores SIGABRT, so a crashed .NET process spins in abort() instead of exiting.
+        for path in sorted((ROOT / "K8S/base").rglob("*.yaml")):
+            content = path.read_text()
+            templates = len(re.findall(r"(?m)^  template:$", content))
+            self.assertEqual(templates, content.count("\n      shareProcessNamespace: true\n"), path.name)
+
 
 class ProbeTimingTests(unittest.TestCase):
     def test_model_services_get_startup_window_before_liveness(self):
