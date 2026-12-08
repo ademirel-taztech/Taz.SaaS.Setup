@@ -65,13 +65,16 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /app/data
+          # Tek node'da CPU sıkışınca /health geç cevap verebilir; 3 x 15 sn'lik pencere Vault'u
+          # (ve onu bekleyen tüm servisleri) gereksiz yere yeniden başlatıyordu.
           livenessProbe:
             httpGet:
               path: /health
               port: 5001
             initialDelaySeconds: 30
             periodSeconds: 15
-            failureThreshold: 3
+            timeoutSeconds: 5
+            failureThreshold: 6
           readinessProbe:
             httpGet:
               path: /health

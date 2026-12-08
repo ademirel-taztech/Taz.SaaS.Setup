@@ -78,6 +78,14 @@ spec:
             - name: models
               mountPath: /models/embedding
               readOnly: true
+          # Model yüklemesi (yüzlerce MB ONNX/whisper) CPU paylaşılan tek node'da dakikalar
+          # sürebilir; startupProbe bitene kadar liveness/readiness çalışmaz, pod öldürülmez.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 5021
+            periodSeconds: 10
+            failureThreshold: 60
           livenessProbe:
             httpGet:
               path: /health
