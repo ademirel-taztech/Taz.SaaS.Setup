@@ -77,6 +77,10 @@ class InstallationTests(unittest.TestCase):
             values = prep.read_env(overlay / name)
             self.assertEqual("test-api-key", values["VAULT__INTERNALAPIKEY"])
             self.assertEqual("http://vault.taz-infra.svc.cluster.local:5001", values["VAULT__SERVICEURL"])
+            raw = (overlay / name).read_text()
+            # Speech (Python) reads these names case-sensitively.
+            self.assertIn("Vault__InternalApiKey=test-api-key\n", raw)
+            self.assertIn("Vault__ServiceUrl=http://vault.taz-infra.svc.cluster.local:5001\n", raw)
         config = prep.read_env(overlay / ".env.config")
         self.assertEqual("http://vault.taz-infra.svc.cluster.local:5001", config["VAULT__SERVICEURL"])
         self.assertNotIn("VAULT__INTERNALAPIKEY", config)
@@ -614,6 +618,9 @@ class SingleNodeRolloutTests(unittest.TestCase):
         self.assertIn("type: Recreate", seq)
         self.assertNotIn("maxSurge", seq)
         self.assertNotIn("strategy", redis)
+        self.assertIn("spec:\n  progressDeadlineSeconds: 1800\n", agent)
+        self.assertIn("spec:\n  progressDeadlineSeconds: 1800\n", seq)
+        self.assertNotIn("progressDeadlineSeconds", redis)
         self.assertEqual(result, stage.single_node(result))
 
 

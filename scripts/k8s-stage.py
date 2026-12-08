@@ -92,15 +92,24 @@ SINGLE_NODE_STRATEGY = ("  strategy:\n    rollingUpdate:\n      maxSurge: 0\n   
                         "    type: RollingUpdate\n")
 
 
+SINGLE_NODE_PROGRESS_DEADLINE = 1800
+
+
 def single_node(content):
     """One node has no spare CPU for a second copy of every pod during a restart: replace the old
-    pod first (maxSurge 0) instead of surging. Deployments with an explicit strategy keep it."""
+    pod first (maxSurge 0) instead of surging. Deployments with an explicit strategy keep it.
+    Every service restarts at once and waits on its dependencies over shared CPU, so the default
+    10 min progress deadline is too short (agent failed it while conversation was still starting)."""
     out = []
     for document in re.split(r"(?m)^---\s*$", content):
-        if re.search(r"(?m)^kind: Deployment$", document) and not re.search(r"(?m)^  strategy:$", document):
-            if len(re.findall(r"(?m)^  template:$", document)) != 1:
+        if re.search(r"(?m)^kind: Deployment$", document):
+            if len(re.findall(r"(?m)^  template:$", document)) != 1 or len(re.findall(r"(?m)^spec:$", document)) != 1:
                 raise SystemExit("single_node: beklenmeyen Deployment yapısı")
-            document = re.sub(r"(?m)^  template:$", SINGLE_NODE_STRATEGY + "  template:", document, count=1)
+            if not re.search(r"(?m)^  strategy:$", document):
+                document = re.sub(r"(?m)^  template:$", SINGLE_NODE_STRATEGY + "  template:", document, count=1)
+            if not re.search(r"(?m)^  progressDeadlineSeconds:", document):
+                document = re.sub(r"(?m)^spec:$", f"spec:\n  progressDeadlineSeconds: {SINGLE_NODE_PROGRESS_DEADLINE}",
+                                  document, count=1)
         out.append(document)
     return "---".join(out)
 

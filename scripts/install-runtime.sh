@@ -342,7 +342,7 @@ run_kubernetes_stage() {
         restart_workload "$namespace" "$workload"
       done < "$stage_dir/workloads"
       while read -r namespace workload; do
-        kubectl rollout status "$workload" -n "$namespace" --timeout="${ROLLOUT_TIMEOUT:-1200s}"
+        kubectl rollout status "$workload" -n "$namespace" --timeout="${ROLLOUT_TIMEOUT:-1800s}"
       done < "$stage_dir/workloads"
       ;;
     down)
