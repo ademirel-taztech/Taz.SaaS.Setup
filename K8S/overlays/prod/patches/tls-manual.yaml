@@ -3,19 +3,13 @@
 # Kullanım: overlays/prod/kustomization.yaml'da bu dosyayı
 #           patches listesine ekle (tls-letsencrypt yerine).
 #
-# Önce sertifika secret'larını oluştur:
+# Önce sertifika secret'ını oluştur:
 #   kubectl create secret tls taz-tls-prod \
 #     --cert=path/to/tls.crt \
 #     --key=path/to/tls.key \
 #     -n taz-prod
 #
-#   kubectl create secret tls taz-tls-infra \
-#     --cert=path/to/tls.crt \
-#     --key=path/to/tls.key \
-#     -n taz-infra
-#
-# Wildcard sertifika varsa (*.taztech.tr) her iki namespace için
-# kullanılabilir.
+# Wildcard sertifika (*.taztech.tr) tüm public adresleri kapsar.
 # =============================================================
 
 # ─── API Ingress → Manuel TLS ────────────────────────────────
@@ -54,21 +48,3 @@ spec:
         - web.taztech.tr
         - widget.taztech.tr
       secretName: taz-tls-prod
-
-# ─── Internal Ingress → Manuel TLS ───────────────────────────
----
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: internal-ingress
-  namespace: taz-infra
-  annotations:
-    traefik.ingress.kubernetes.io/router.entrypoints: websecure
-    traefik.ingress.kubernetes.io/router.tls: "true"
-spec:
-  tls:
-    - hosts:
-        - vault.taztech.tr
-        - logs.taztech.tr
-        - mq.taztech.tr
-      secretName: taz-tls-infra

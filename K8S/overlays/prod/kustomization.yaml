@@ -97,5 +97,4 @@ images:
     newTag: latest
 
 patches:
-  - path: patches/ip-whitelist-prod.yaml
   - path: patches/tls-letsencrypt.yaml

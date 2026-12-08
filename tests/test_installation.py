@@ -108,7 +108,8 @@ class InstallationTests(unittest.TestCase):
             rendered = subprocess.check_output(["kubectl", "kustomize", str(overlay)], text=True)
             resources = list(stage.resources(rendered))
             ingress = [doc for kind, _, _, doc in resources if kind == "Ingress"]
-            self.assertEqual(3, len(ingress))
+            # api + frontend; Vault/Seq/RabbitMQ arayüzleri dışarı açılmaz.
+            self.assertEqual(2, len(ingress))
             for document in ingress:
                 self.assertIn("- host:", document)
                 self.assertNotIn("rules: []", document)
@@ -149,6 +150,8 @@ if a[:2] == ['get', 'pvc']:
     sys.exit(1)  # fresh cluster: no legacy vault-data PVC
 if a and a[0] == 'kustomize':
     print((root / 'rendered.yaml').read_text())
+elif a[:3] == ['get', 'deployment', '-A']:
+    print('deployment.apps/traefik')  # Traefik already runs
 elif a == ['config', 'current-context']:
     print('test-context')
 elif a and a[0] == 'ps':
@@ -627,6 +630,32 @@ class SingleNodeRolloutTests(unittest.TestCase):
         self.assertIn("spec:\n  progressDeadlineSeconds: 1800\n", seq)
         self.assertNotIn("progressDeadlineSeconds", redis)
         self.assertEqual(result, stage.single_node(result))
+
+
+class PublicIngressTests(unittest.TestCase):
+    PUBLIC_HOSTS = ["taztech.tr", "www.taztech.tr", "app.taztech.tr", "admin.taztech.tr",
+                    "web.taztech.tr", "widget.taztech.tr", "api.taztech.tr"]
+
+    def test_only_the_applications_are_exposed(self):
+        hosts = []
+        for path in sorted((ROOT / "K8S").rglob("*.yaml")):
+            content = path.read_text()
+            if "kind: Ingress\n" in content:
+                hosts += re.findall(r"(?m)^    - host: (\S+)$", content)
+                # Vault, Seq and the RabbitMQ management UI stay inside the cluster.
+                self.assertNotIn("namespace: taz-infra", content, path.name)
+        self.assertEqual(sorted(self.PUBLIC_HOSTS), sorted(hosts))
+
+    def test_install_removes_the_old_infra_ingress(self):
+        script = (ROOT / "scripts/install-runtime.sh").read_text()
+        self.assertIn("kubectl delete ingress internal-ingress -n taz-infra --ignore-not-found", script)
+
+    def test_traefik_counts_as_installed_only_when_it_runs(self):
+        script = (ROOT / "scripts/install-runtime.sh").read_text()
+        body = script[script.index("ensure_traefik() {"):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn("kubectl get deployment -A -l app.kubernetes.io/name=traefik", body)
+        self.assertNotIn("kubectl get crd middlewares.traefik.io >/dev/null 2>&1 && return 0", body)
 
 
 class FrontendPortTests(unittest.TestCase):

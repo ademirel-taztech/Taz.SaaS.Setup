@@ -133,8 +133,6 @@ HEREDOC
   echo "⚠️  Sertifikanızı sonradan yükleyin:"
   echo "   kubectl create secret tls taz-tls-prod \\"
   echo "     --cert=tls.crt --key=tls.key -n taz-prod"
-  echo "   kubectl create secret tls taz-tls-infra \\"
-  echo "     --cert=tls.crt --key=tls.key -n taz-infra"
 
 else  # none
   cat > "${TRAEFIK_CONFIG_PATH}" << HEREDOC

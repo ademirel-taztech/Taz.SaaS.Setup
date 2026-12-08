@@ -45,5 +45,4 @@ resources:
   - frontend/fe-widget.yaml
 
   # ── Ingress ─────────────────────────────────────────────────
-  - ingress/ip-whitelist-middleware.yaml
   - ingress/ingress.yaml

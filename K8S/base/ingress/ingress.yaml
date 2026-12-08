@@ -12,9 +12,9 @@
 #   web.taztech.tr              → Web
 #   widget.taztech.tr           → Widget embed
 #   api.taztech.tr              → API Gateway
-#   vault.taztech.tr            → Vault (internal-only)
-#   logs.taztech.tr             → Seq UI (internal-only)
-#   mq.taztech.tr               → RabbitMQ Management (internal-only)
+#
+# Vault, Seq ve RabbitMQ yönetim arayüzü dışarı açılmaz; yalnızca sunucudan
+# kubectl port-forward ile erişilir (K8S/README.md).
 # =============================================================
 
 # ─── Public: API Gateway ──────────────────────────────────────
@@ -110,48 +110,3 @@ spec:
                 name: fe-widget
                 port:
                   number: 3004
-
-# ─── Internal: Infra Araçları (IP whitelist ile korunur) ──────
----
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: internal-ingress
-  namespace: taz-infra
-  annotations:
-    traefik.ingress.kubernetes.io/router.entrypoints: web
-    # IP whitelist — sadece belirtilen IP'lerden erişim
-    # Prod overlay'de daha kısıtlı IP aralığı set edilir
-    traefik.ingress.kubernetes.io/router.middlewares: taz-infra-ip-whitelist@kubernetescrd
-spec:
-  rules:
-    - host: vault.taztech.tr
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: vault
-                port:
-                  number: 5001
-    - host: logs.taztech.tr
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: seq
-                port:
-                  number: 80
-    - host: mq.taztech.tr
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: rabbitmq
-                port:
-                  number: 15672
