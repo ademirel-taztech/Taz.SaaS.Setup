@@ -19,6 +19,9 @@ spec:
         app: fe-admin
         tier: frontend
     spec:
+      # Uygulama PID 1 olmasın: PID 1 SIGABRT'yi yok sayar, çöken .NET süreci
+      # (ARM64) abort() içinde CPU yakarak asılı kalır. pause PID 1 olur.
+      shareProcessNamespace: true
       imagePullSecrets:
         - name: ghcr-registry
       containers:
