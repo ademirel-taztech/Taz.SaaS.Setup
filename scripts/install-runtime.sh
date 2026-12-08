@@ -268,6 +268,33 @@ ensure_local_dns() {
 # (OrderedReady/RollingUpdate): eski şablonla crash-loop'taki pod (ör. 1 sn probe
 # timeout'lu rabbitmq-0) sonsuza dek eski revizyonda kalır, rollout status takılır.
 # Restart sonrası Ready olmayan StatefulSet pod'ları silinir; yeni şablonla yeniden açılır.
+# Model servisleri (yüzlerce MB model yükler) dakikalarca açılabilir ve hiçbir servis
+# açılmak için onları beklemez: kurulumu durdurmazlar. Başlatılırlar, beklenmezler;
+# durumları stage sonunda raporlanır. Liste TAZ_MODEL_WORKLOADS ile değiştirilebilir.
+MODEL_WORKLOADS="${TAZ_MODEL_WORKLOADS:-deployment/embedding deployment/slm deployment/guardrail deployment/speech}"
+
+is_model_workload() {
+  case " $MODEL_WORKLOADS " in *" $1 "*) return 0 ;; esac
+  return 1
+}
+
+report_model_workloads() {
+  local entry namespace workload ready pending=0
+  for entry in "$@"; do
+    namespace="${entry%% *}"; workload="${entry#* }"
+    ready="$(kubectl get "$workload" -n "$namespace" -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)"
+    if [ "${ready:-0}" -ge 1 ] 2>/dev/null; then
+      echo "Model servisi hazır: $workload"
+    else
+      echo "UYARI: $workload henüz hazır değil (model yükleniyor olabilir); kurulum devam ediyor."
+      echo "  Durum: kubectl -n $namespace get pods -l app=${workload#*/}"
+      echo "  Log:   kubectl -n $namespace logs $workload --tail=40"
+      pending=1
+    fi
+  done
+  [ "$pending" = 0 ] || echo "Hazır olmayan model servisleri yalnızca kendi özelliklerini etkiler (ör. guardrail → içerik güvenlik kontrolü)."
+}
+
 restart_workload() {
   local namespace="$1" workload="$2" name replicas i ready
   kubectl rollout restart "$workload" -n "$namespace"
@@ -341,9 +368,15 @@ run_kubernetes_stage() {
         [ "$stage" = 2 ] && [ "$workload" = deployment/vault ] && continue
         restart_workload "$namespace" "$workload"
       done < "$stage_dir/workloads"
+      local deferred=()
       while read -r namespace workload; do
+        if is_model_workload "$workload"; then
+          deferred+=("$namespace $workload")
+          continue
+        fi
         kubectl rollout status "$workload" -n "$namespace" --timeout="${ROLLOUT_TIMEOUT:-1800s}"
       done < "$stage_dir/workloads"
+      report_model_workloads ${deferred[@]+"${deferred[@]}"}
       ;;
     down)
       python3 scripts/k8s-stage.py "$stage" delete < "$stage_dir/all.yaml" > "$stage_dir/delete.yaml"
