@@ -24,6 +24,7 @@ def load(name, path):
 prep = load("prepare", "scripts/prepare-k8s-env.py")
 configure = load("configure", "scripts/configure-env.py")
 stage = load("stage", "scripts/k8s-stage.py")
+pgcheck = load("pgcheck", "scripts/check-postgres.py")
 
 
 class InstallationTests(unittest.TestCase):
@@ -539,3 +540,59 @@ class LocalDnsAndCaTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PostgresExtensionCheckTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        (self.root / ".env.vault.sync").write_text(
+            "CONNECTIONSTRINGS__DEFAULTCONNECTION=Host=10.20.0.5;Port=5432;Database=TazSaaS;"
+            "User Id=taz_app;Password=pg-Secret-123\n")
+        self.calls = []
+
+    def run_check(self, runtime, stdout, returncode=0):
+        def run(command, **kwargs):
+            self.calls.append((command, kwargs))
+            return subprocess.CompletedProcess(command, returncode, stdout=stdout, stderr="")
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = pgcheck.check(self.root, runtime, run=run)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_missing_untrusted_extension_stops_with_superuser_fix(self):
+        code, _, err = self.run_check("k3s", "vector|missing\nversion|18\nok\n")
+        self.assertEqual(1, code)
+        self.assertIn("sudo apt install -y postgresql-18-pgvector", err)
+        self.assertIn('sudo -u postgres psql -d TazSaaS -c "CREATE EXTENSION IF NOT EXISTS vector;"', err)
+        self.assertNotIn("pg_trgm", err)
+        command, kwargs = self.calls[0]
+        self.assertEqual(["kubectl", "run"], command[:2])
+        self.assertIn("taz-infra", command)
+        self.assertNotIn("pg-Secret-123", " ".join(command))
+        self.assertTrue(kwargs["input"].startswith("pg-Secret-123\n"))
+
+    def test_installed_package_only_needs_create_extension(self):
+        code, _, err = self.run_check("docker", "vector|available\npgcrypto|available\nversion|18\nok\n")
+        self.assertEqual(1, code)
+        self.assertNotIn("apt install", err)
+        self.assertIn("CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE EXTENSION IF NOT EXISTS vector;", err)
+        self.assertEqual(["docker", "run"], self.calls[0][0][:2])
+
+    def test_ready_database_passes(self):
+        code, out, _ = self.run_check("k8s", "version|18\nok\n")
+        self.assertEqual(0, code)
+        self.assertIn("hazır", out)
+
+    def test_check_that_cannot_run_only_warns(self):
+        code, out, _ = self.run_check("podman", "", returncode=2)
+        self.assertEqual(0, code)
+        self.assertIn("UYARI", out)
+
+    def test_docker_host_alias_resolves_to_host_gateway(self):
+        (self.root / ".env.vault.sync").write_text(
+            "CONNECTIONSTRINGS__DEFAULTCONNECTION=Host=host.docker.internal;Database=TazSaaS;"
+            "Username=taz_app;Password=pw\n")
+        self.run_check("docker", "ok\n")
+        self.assertIn("--add-host=host.docker.internal:host-gateway", self.calls[0][0])
