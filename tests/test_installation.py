@@ -615,3 +615,15 @@ class SingleNodeRolloutTests(unittest.TestCase):
         self.assertNotIn("maxSurge", seq)
         self.assertNotIn("strategy", redis)
         self.assertEqual(result, stage.single_node(result))
+
+
+class ProbeTimingTests(unittest.TestCase):
+    def test_model_services_get_startup_window_before_liveness(self):
+        for name, port in (("embedding", 5021), ("slm", 5022), ("guardrail", 5020), ("speech", 5023)):
+            content = (ROOT / f"K8S/base/backend/{name}.yaml").read_text()
+            probe = re.search(r"(?ms)^          startupProbe:\n(.*?)^          livenessProbe:", content)
+            self.assertIsNotNone(probe, name)
+            self.assertIn(f"port: {port}", probe[1])
+            period = int(re.search(r"periodSeconds: (\d+)", probe[1])[1])
+            failures = int(re.search(r"failureThreshold: (\d+)", probe[1])[1])
+            self.assertGreaterEqual(period * failures, 600, name)
