@@ -352,6 +352,12 @@ run_kubernetes_stage() {
     python3 scripts/k8s-stage.py single-node < "$stage_dir/all.yaml" > "$stage_dir/single.yaml"
     mv "$stage_dir/single.yaml" "$stage_dir/all.yaml"
   fi
+  # Ubuntu 25.04+ AppArmor, k3s container'larının kendine bile sinyal göndermesini engelliyor:
+  # çöken .NET servisi SIGABRT ile kapanamıyor, abort() içinde CPU yakarak asılı kalıyor.
+  if [ "$ENGINE" = k3s ] && [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_unconfined 2>/dev/null)" = 1 ]; then
+    python3 scripts/k8s-stage.py apparmor-unconfined < "$stage_dir/all.yaml" > "$stage_dir/apparmor.yaml"
+    mv "$stage_dir/apparmor.yaml" "$stage_dir/all.yaml"
+  fi
   python3 scripts/k8s-stage.py "$stage" all < "$stage_dir/all.yaml" > "$stage_dir/stage.yaml"
   python3 scripts/k8s-stage.py "$stage" workloads < "$stage_dir/all.yaml" > "$stage_dir/workloads"
   local namespace workload

@@ -629,6 +629,32 @@ class SingleNodeRolloutTests(unittest.TestCase):
         self.assertEqual(result, stage.single_node(result))
 
 
+class AppArmorSignalTests(unittest.TestCase):
+    def test_workloads_run_unconfined_and_keep_existing_security_context(self):
+        content = (
+            "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: agent\nspec:\n"
+            "  template:\n    metadata:\n      labels:\n        app: agent\n    spec:\n"
+            "      containers:\n      - name: agent\n"
+            "---\napiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  name: rabbitmq\nspec:\n"
+            "  template:\n    spec:\n      containers: []\n      securityContext:\n        runAsUser: 999\n"
+            "---\napiVersion: v1\nkind: Service\nmetadata:\n  name: agent\nspec:\n  ports: []\n")
+        result = stage.apparmor_unconfined(content)
+        agent, rabbitmq, service = result.split("---")
+        self.assertIn("    spec:\n      securityContext:\n        appArmorProfile:\n          type: Unconfined\n"
+                      "      containers:\n", agent)
+        self.assertIn("      securityContext:\n        appArmorProfile:\n          type: Unconfined\n"
+                      "        runAsUser: 999\n", rabbitmq)
+        self.assertEqual(1, rabbitmq.count("securityContext:"))
+        self.assertNotIn("appArmorProfile", service)
+        self.assertEqual(result, stage.apparmor_unconfined(result))
+
+    def test_k3s_install_applies_it_only_on_restricted_apparmor_hosts(self):
+        script = (ROOT / "scripts/install-runtime.sh").read_text()
+        self.assertIn('[ "$ENGINE" = k3s ] && [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_unconfined '
+                      '2>/dev/null)" = 1 ]', script)
+        self.assertIn("scripts/k8s-stage.py apparmor-unconfined", script)
+
+
 class StartupStormTests(unittest.TestCase):
     def test_every_backend_container_with_liveness_has_a_startup_window(self):
         for path in sorted((ROOT / "K8S/base/backend").glob("*.yaml")):
@@ -652,13 +678,6 @@ class StartupStormTests(unittest.TestCase):
         content = (ROOT / "K8S/base/infra/vault.yaml").read_text()
         readiness = re.search(r"(?ms)^          readinessProbe:\n(.*?)^          \S", content)[1]
         self.assertIn("timeoutSeconds: 5", readiness)
-
-    def test_application_is_never_pid_1(self):
-        # PID 1 ignores SIGABRT, so a crashed .NET process spins in abort() instead of exiting.
-        for path in sorted((ROOT / "K8S/base").rglob("*.yaml")):
-            content = path.read_text()
-            templates = len(re.findall(r"(?m)^  template:$", content))
-            self.assertEqual(templates, content.count("\n      shareProcessNamespace: true\n"), path.name)
 
 
 class ProbeTimingTests(unittest.TestCase):

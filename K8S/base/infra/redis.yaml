@@ -22,9 +22,6 @@ spec:
         app: redis
         tier: infra
     spec:
-      # Uygulama PID 1 olmasın: PID 1 SIGABRT'yi yok sayar, çöken .NET süreci
-      # (ARM64) abort() içinde CPU yakarak asılı kalır. pause PID 1 olur.
-      shareProcessNamespace: true
       containers:
         - name: redis
           image: redis:7-alpine
