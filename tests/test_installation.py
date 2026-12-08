@@ -596,3 +596,22 @@ class PostgresExtensionCheckTests(unittest.TestCase):
             "Username=taz_app;Password=pw\n")
         self.run_check("docker", "ok\n")
         self.assertIn("--add-host=host.docker.internal:host-gateway", self.calls[0][0])
+
+
+class SingleNodeRolloutTests(unittest.TestCase):
+    def test_deployments_replace_instead_of_surge_but_keep_explicit_strategy(self):
+        content = (
+            "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: agent\nspec:\n  replicas: 1\n"
+            "  template:\n    spec:\n      containers: []\n"
+            "---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: seq\nspec:\n"
+            "  strategy:\n    type: Recreate\n  template:\n    spec: {}\n"
+            "---\napiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  name: redis\nspec:\n"
+            "  template:\n    spec: {}\n")
+        result = stage.single_node(content)
+        agent, seq, redis = result.split("---")
+        self.assertIn("  strategy:\n    rollingUpdate:\n      maxSurge: 0\n      maxUnavailable: 1\n"
+                      "    type: RollingUpdate\n  template:", agent)
+        self.assertIn("type: Recreate", seq)
+        self.assertNotIn("maxSurge", seq)
+        self.assertNotIn("strategy", redis)
+        self.assertEqual(result, stage.single_node(result))
