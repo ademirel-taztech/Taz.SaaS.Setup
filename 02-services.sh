@@ -32,6 +32,7 @@ for f in "${ENV_FILES[@]}" .env.vault.sync "$COMPOSE_FILE"; do
 done
 "$ENGINE" network inspect taz-saas-internal >/dev/null 2>&1 \
   || { echo "taz-saas-internal network'ü yok — önce ./01-infra.sh çalıştırın"; exit 1; }
+check_postgres
 check_models
 prepare_host_dirs
 

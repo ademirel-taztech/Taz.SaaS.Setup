@@ -85,6 +85,12 @@ REQUIRED_MODELS=(models/guardrail/layer1-injection/v1 models/guardrail/layer1-to
                  models/embedding/guardrail-topic-v1/v1 models/embedding/v2 models/slm/v2
                  models/whisper-small models/piper)
 
+# Servis migration'larının ihtiyaç duyduğu PostgreSQL eklentilerini (pgvector vb.) önceden
+# doğrular; uygulama kullanıcısı oluşturamıyorsa düzeltme komutunu basıp durur.
+check_postgres() {
+  python3 scripts/check-postgres.py "$PWD" "$ENGINE"
+}
+
 check_models() {
   local dir
   for dir in "${REQUIRED_MODELS[@]}"; do
@@ -293,6 +299,7 @@ run_kubernetes_stage() {
     DEPLOY_ENV="$environment" bash K3S/scripts/02-sync-env.sh
     label_data_node
     if [ "$stage" = 2 ]; then
+      check_postgres
       migrate_vault_pvc
       check_models
     fi
