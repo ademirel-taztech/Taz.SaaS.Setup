@@ -85,6 +85,10 @@ metadata:
   namespace: kube-system
 spec:
   valuesContent: |-
+    # The gateway limits widget traffic per visitor: without Local the ServiceLB replaces the visitor address before Traefik sees it.
+    service:
+      spec:
+        externalTrafficPolicy: Local
     additionalArguments:
       - "--certificatesresolvers.letsencrypt.acme.email=${EMAIL}"
       - "--certificatesresolvers.letsencrypt.acme.storage=/data/acme.json"
@@ -115,6 +119,10 @@ metadata:
   namespace: kube-system
 spec:
   valuesContent: |-
+    # The gateway limits widget traffic per visitor: without Local the ServiceLB replaces the visitor address before Traefik sees it.
+    service:
+      spec:
+        externalTrafficPolicy: Local
     additionalArguments:
       - "--log.level=INFO"
     ports:
@@ -143,6 +151,10 @@ metadata:
   namespace: kube-system
 spec:
   valuesContent: |-
+    # The gateway limits widget traffic per visitor: without Local the ServiceLB replaces the visitor address before Traefik sees it.
+    service:
+      spec:
+        externalTrafficPolicy: Local
     additionalArguments:
       - "--log.level=INFO"
     ingressRoute:
