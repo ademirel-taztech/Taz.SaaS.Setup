@@ -710,6 +710,17 @@ class FrontendPortTests(unittest.TestCase):
             self.assertEqual([port], [int(p) for p in re.findall(r"targetPort: (\d+)", content)], name)
 
 
+class WidgetEmbedAddressTests(unittest.TestCase):
+    def test_embed_snippet_script_url_is_served_by_the_widget_host_for_the_installation_domain(self):
+        # Agent writes WidgetEmbed__ScriptUrl into the embed snippet; the widget image serves the bundle at its web root.
+        config = stage.localize((ROOT / "K8S/overlays/prod/.env.config").read_text(), "acme.io", "/opt/taz-saas")
+        values = dict(line.split("=", 1) for line in config.splitlines() if "=" in line and not line.startswith("#"))
+        self.assertEqual("https://widget.acme.io/widget.iife.js", values.get("WidgetEmbed__ScriptUrl"))
+        ingress = stage.localize((ROOT / "K8S/base/ingress/ingress.yaml").read_text(), "acme.io", "/opt/taz-saas")
+        self.assertRegex(ingress, r"- host: widget\.acme\.io\n(?:.*\n){3,6}?\s+name: fe-widget")
+        self.assertIn("name: backend-config", (ROOT / "K8S/base/backend/agent.yaml").read_text())
+
+
 class AppArmorSignalTests(unittest.TestCase):
     def test_workloads_run_unconfined_and_keep_existing_security_context(self):
         content = (
