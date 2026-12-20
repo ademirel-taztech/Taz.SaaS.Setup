@@ -62,7 +62,7 @@ services:
     platform: linux/amd64   # ← bunu ekle
     restart: unless-stopped
     ports:
-      - "${WIDGET_PORT:-5173}:5173"
+      - "${WIDGET_PORT:-5173}:8080"
     env_file:
       - .env
       - .env.web
