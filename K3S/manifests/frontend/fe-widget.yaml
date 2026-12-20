@@ -25,20 +25,20 @@ spec:
         - name: fe-widget
           image: ghcr.io/ademirel-taztech/taz-widget:latest
           ports:
-            - containerPort: 3004
+            - containerPort: 8080
           envFrom:
             - configMapRef:
                 name: frontend-config
           livenessProbe:
             httpGet:
-              path: /
-              port: 3004
+              path: /healthz
+              port: 8080
             initialDelaySeconds: 30
             periodSeconds: 15
           readinessProbe:
             httpGet:
-              path: /
-              port: 3004
+              path: /healthz
+              port: 8080
             initialDelaySeconds: 10
             periodSeconds: 5
           resources:
@@ -59,4 +59,4 @@ spec:
     app: fe-widget
   ports:
     - port: 3004
-      targetPort: 3004
+      targetPort: 8080
