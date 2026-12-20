@@ -21,6 +21,7 @@ resources:
   - backend/llmgateway.yaml
   - backend/identity.yaml
   - backend/payment.yaml
+  - backend/clamav.yaml
   - backend/content.yaml
   - backend/bcm.yaml
   - backend/business.yaml

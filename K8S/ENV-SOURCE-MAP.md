@@ -30,3 +30,5 @@ pod'u başlatılmamalı.
 DEV_/PROD_ önekleri Vault filtre sözleşmesine göre normalize edilir.
 Üretim doğrulamaları tamamlanmadan mevcut dosyalar değiştirilmez. Namespace'ler
 registry Secret'larından önce uygulanır. DEPLOY_ENV varsayılanı prod'dur.
+
+Trafik politikası notu: Gateway'in gördüğü ziyaretçi adresi Traefik Service'inde `externalTrafficPolicy: Local` olmasına bağlıdır (`K8S/scripts/vps-setup.sh`); doğrulama adımı README bölüm 6'dadır.

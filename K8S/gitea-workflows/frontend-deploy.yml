@@ -10,6 +10,7 @@ on:
 env:
   REGISTRY: ghcr.io
   NAMESPACE: ademirel-taztech
+  NODE_VERSION: '22'
 
 jobs:
   build-push:
@@ -29,6 +30,21 @@ jobs:
       - name: Set image tag
         id: tag
         run: echo "TAG=${GITHUB_SHA::8}" >> $GITHUB_OUTPUT
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Dependency security scan (pnpm audit)
+        # Blocking: production dependencies only, high and above. Same step as
+        # Frontends/.gitea/workflows/frontend-deploy.yml (no ignores configured).
+        run: pnpm audit --prod --audit-level=high
 
       - name: Login to GHCR
         uses: docker/login-action@v3
