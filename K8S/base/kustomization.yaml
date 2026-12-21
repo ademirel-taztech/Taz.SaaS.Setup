@@ -6,7 +6,7 @@ resources:
   - namespaces.yaml
 
   # ── Infra (taz-infra namespace) ─────────────────────────────
-  - infra/redis.yaml
+  - infra/redis.yaml            # redis + clamav (second container of the same pod)
   - infra/rabbitmq.yaml
   - infra/seq.yaml
   - infra/chrome.yaml
@@ -21,7 +21,6 @@ resources:
   - backend/llmgateway.yaml
   - backend/identity.yaml
   - backend/payment.yaml
-  - backend/clamav.yaml
   - backend/content.yaml
   - backend/bcm.yaml
   - backend/business.yaml
