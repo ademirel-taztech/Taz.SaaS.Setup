@@ -31,7 +31,12 @@ DEV_/PROD_ önekleri Vault filtre sözleşmesine göre normalize edilir.
 Üretim doğrulamaları tamamlanmadan mevcut dosyalar değiştirilmez. Namespace'ler
 registry Secret'larından önce uygulanır. DEPLOY_ENV varsayılanı prod'dur.
 
-Trafik politikası notu: Gateway'in gördüğü ziyaretçi adresi Traefik Service'inde `externalTrafficPolicy: Local` olmasına bağlıdır (`K8S/scripts/vps-setup.sh`); doğrulama adımı README bölüm 6'dadır.
+Trafik politikası notu: Gateway'in gördüğü ziyaretçi adresi Traefik Service'inde `externalTrafficPolicy: Local` olmasına bağlıdır (`K8S/scripts/vps-setup.sh`); doğrulama adımı README bölüm 6'dadır. setup.sh bu Service'i varsayılan olarak DEĞİŞTİRMEZ, yalnızca raporlar; yama açık onay ister (anahtarlar `.env.setup` veya ortam değişkeni, secret değil):
+
+| Anahtar | Değerler | Etki |
+|---|---|---|
+| `TAZ_SET_TRAEFIK_EXTERNAL_TRAFFIC_POLICY` | boş/`0` (varsayılan), `auto` (yalnız tek node), `1` | `up` Traefik Service'ine `externalTrafficPolicy: Local` yamar; `check` yalnızca "would be applied" raporu verir. k3s kalıcılığı: `K8S/config/traefik-helmchartconfig.k3s.yaml` |
+| `TAZ_ACK_TRAEFIK_FORWARDED_HEADERS` | boş (varsayılan), `1` | Traefik `forwardedHeaders` ayarı doğrulanamadığında (workload bulunamadı veya `--configFile`) `up`/`check` durur; elle doğrulayıp `1` yapınca devam eder |
 
 Katman sırası (`scripts/prepare-k8s-env.py`, sonraki katman öncekini ezer): `.env` → `.env.web` → `overlays/<env>/.env.config` →
 `overlays/<env>/.env.setup` (izlenen, insan kararı varsayılanlar: retention günleri, ChannelLink modu; yalnızca dolu satırlar) →

@@ -324,9 +324,20 @@ initContainer'lar sayesinde K8s boot sırası otomatik yönetilir:
    `ChannelLink__TokenRetentionDays=7`, `ChannelLink__VerificationCode__Mode=Required` `overlays/<env>/.env.setup` içindedir (değiştirmek için orayı
    düzenleyip setup.sh'ı tekrar çalıştırın). Üç JWT aile secret'ı ve `CHANNELLINK__CODEPEPPER` `scripts/configure-env.py` ile bir kez üretilir,
    sonraki çalıştırmalarda değişmez. `.env.config` içindeki boş CIDR satırları bilerek boştur (setup.sh doldurur).
-3. **Traefik.** setup.sh, Traefik Service'i LoadBalancer/NodePort ise `externalTrafficPolicy: Local` olmasını sağlar (`vps-setup.sh` zaten
-   yazar; bu doğrulama + yama). Traefik `forwardedHeaders.insecure` veya `trustedIPs=0.0.0.0/0` ile başlatılmışsa setup.sh durur: aksi halde
-   istemcinin gönderdiği sahte `X-Forwarded-For` güvenilir sayılırdı.
+3. **Traefik.** İki ayrı koruma, ikisi de açık karar ister:
+   - **Ziyaretçi IP'si (SEC-S5-1).** Traefik Service'i LoadBalancer/NodePort ve `externalTrafficPolicy` `Local` değilse Gateway node/proxy adresini
+     görür (tek limiter kovası; sahte `X-Forwarded-For` yine de güvenilmez, fail safe). `Local` ise Traefik podu olmayan node'larda trafiği düşürür ve
+     k3s'te Service'i HelmChart yönettiği için bir reconcile yamayı geri alabilir; bu yüzden setup.sh paylaşılan Service'i **kendiliğinden değiştirmez**.
+     Varsayılan: yama yok, yalnızca rapor (`./setup.sh check k3s` ve `up` mevcut policy'yi, "would be applied: yes/no" kararını ve sonucunu yazar).
+     Yama için `TAZ_SET_TRAEFIK_EXTERNAL_TRAFFIC_POLICY` (ortam değişkeni veya `overlays/<env>/.env.setup`): `auto` = yalnızca tek node'lu cluster,
+     `1` = policy `Local` değilse her zaman (çok node'da her node'da Traefik podu olduğunu siz garanti edersiniz), `0`/boş = yapma. Geçersiz değer hata verir.
+     k3s'te kalıcı çözüm `K8S/config/traefik-helmchartconfig.k3s.yaml` dosyasını sunucuda `/var/lib/rancher/k3s/server/manifests/traefik-config.yaml`
+     olarak kopyalamaktır (HelmChartConfig; reconcile geri almaz). setup.sh bu dosyayı kendisi kurmaz.
+   - **forwardedHeaders (SEC-S5-2).** Traefik `forwardedHeaders.insecure` veya `trustedIPs=0.0.0.0/0` ile (argüman, `command` veya `TRAEFIK_*` ortam
+     değişkeni; Deployment ya da DaemonSet; `app.kubernetes.io/name`/`app` etiketi, ad veya image ile bulunur) başlatılmışsa setup.sh durur.
+     Traefik workload'u bulunamazsa ya da `--configFile` kullanıyorsa (içerik okunmaz) bu "doğrulanamadı" demektir, "güvenli" değildir:
+     `up` ve `check` `UYARI/HATA ... could not be verified` ile durur. Elle doğruladıktan sonra `TAZ_ACK_TRAEFIK_FORWARDED_HEADERS=1`
+     (ortam değişkeni veya `.env.setup`) ile devam edilir; kanıtlanmış güvensiz ayar bu onayla da geçilemez.
 4. **Ön kontrol.** Her `up`, hiçbir şey uygulanmadan önce `scripts/preflight-k8s-config.py --mode deploy` çalıştırır (boş/geçersiz anahtar veya
    kısa/aynı JWT secret'ı adıyla durdurur, değer yazdırmaz); `check` aksiyonu aynısını cluster'a dokunmadan çalıştırır:
    `./setup.sh check k3s`. PostgreSQL >= 11 ve eklentiler Stage 2'de `check-postgres.py` ile doğrulanır.

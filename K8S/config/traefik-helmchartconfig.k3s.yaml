@@ -1,0 +1,17 @@
+# k3s only. The Traefik Service is owned by k3s's bundled HelmChart, so a `kubectl patch` of externalTrafficPolicy is reverted by a
+# reconcile (k3s restart, helm-controller). This HelmChartConfig is the supported way to make `Local` permanent.
+# Install on the k3s server (root), then k3s applies it by itself:
+#   cp K8S/config/traefik-helmchartconfig.k3s.yaml /var/lib/rancher/k3s/server/manifests/traefik-config.yaml
+# Preserves the visitor IP for the Gateway rate limiter (X-Forwarded-For) and the audit trail. Only safe when every node that receives
+# traffic runs a Traefik pod (single node: always; several nodes: run Traefik as a DaemonSet), otherwise those nodes drop traffic.
+# setup.sh never installs this file: `./setup.sh check k3s` reports the current policy, TAZ_SET_TRAEFIK_EXTERNAL_TRAFFIC_POLICY opts into the patch.
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    service:
+      spec:
+        externalTrafficPolicy: Local

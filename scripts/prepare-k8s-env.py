@@ -39,7 +39,8 @@ def prepare(root, environment):
     for layer in (overlay / ".env.setup", root / ".env.network"):
         if not layer.is_file():
             continue
-        values = {key: value for key, value in read_env(layer).items() if value != ""}
+        # TAZ_* keys in .env.setup are setup.sh switches (e.g. TAZ_SET_TRAEFIK_EXTERNAL_TRAFFIC_POLICY), not service configuration: never into the ConfigMap.
+        values = {key: value for key, value in read_env(layer).items() if value != "" and not key.startswith("TAZ_")}
         for prefix in {re.sub(r"__\d+$", "", key) for key in values if re.search(r"__\d+$", key)}:
             for key in [k for k in config if re.fullmatch(re.escape(prefix) + r"__\d+", k)]:
                 del config[key]

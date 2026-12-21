@@ -270,22 +270,31 @@ ensure_local_dns() {
 }
 
 # Gateway, ziyaretçi adresini yalnızca Traefik'in yazdığı X-Forwarded-For'dan alır. Traefik Service'i LoadBalancer/NodePort ise
-# (k3s ServiceLB) `externalTrafficPolicy: Local` olmadan kaynak adres node adresine çevrilir ve herkes tek limiter kovasına düşer.
-# Helm kurulumunda (ClusterIP + hostPort) adres zaten korunur; bu durumda bir şey yapılmaz. Idempotent.
+# (k3s ServiceLB) `externalTrafficPolicy: Local` olmadan kaynak adres node adresine çevrilir ve herkes tek limiter kovasına düşer
+# (sahte X-Forwarded-For yine de güvenilmez: fail safe). Local ise Traefik podu olmayan node'larda trafiği düşürür ve k3s'te Service'i
+# HelmChart yönettiği için yama bir reconcile ile geri alınabilir; Service paylaşılan cluster durumu olduğundan setup.sh onu KENDİLİĞİNDEN
+# DEĞİŞTİRMEZ: yama yalnızca TAZ_SET_TRAEFIK_EXTERNAL_TRAFFIC_POLICY=1|auto ile (ortam değişkeni veya overlays/<env>/.env.setup) uygulanır.
+# Karar ve rapor scripts/traefik-client-ip.py'de (çıkış 10 = yama uygula). $1 = up|check (check hiçbir şey değiştirmez).
 ensure_client_ip_preserved() {
-  local type policy
+  local mode="${1:-up}" environment="${environment:-${DEPLOY_ENV:-prod}}" dir type status=0
+  dir="$(umask 077; mktemp -d)"
+  kubectl get service traefik -n kube-system -o json > "$dir/service.json" 2>/dev/null || echo '{}' > "$dir/service.json"
+  kubectl get nodes -o json > "$dir/nodes.json" 2>/dev/null || echo '{}' > "$dir/nodes.json"
   type="$(kubectl get service traefik -n kube-system -o jsonpath='{.spec.type}' 2>/dev/null || true)"
+  python3 scripts/traefik-client-ip.py --service "$dir/service.json" --nodes "$dir/nodes.json" --engine "$ENGINE" \
+    --setup-file "K8S/overlays/$environment/.env.setup" || status=$?
+  rm -rf "$dir"
   case "$type" in
     LoadBalancer|NodePort)
-      policy="$(kubectl get service traefik -n kube-system -o jsonpath='{.spec.externalTrafficPolicy}')"
-      if [ "$policy" != Local ]; then
+      if [ "$status" = 10 ] && [ "$mode" = up ]; then
         kubectl patch service traefik -n kube-system --type merge -p '{"spec":{"externalTrafficPolicy":"Local"}}' >/dev/null
-        echo "Traefik Service externalTrafficPolicy: $policy → Local (ziyaretçi IP'si korunur)."
+        echo "Traefik Service externalTrafficPolicy → Local uygulandı (ziyaretçi IP'si korunur)."
+      elif [ "$status" = 10 ]; then
+        echo "  (check: yama uygulanmadı; up uygulayacak)"
       fi
       ;;
-    "") echo "UYARI: kube-system/traefik Service'i bulunamadı; ziyaretçi IP'sinin korunduğunu elle doğrulayın." ;;
-    *) ;;
   esac
+  case "$status" in 0|10) ;; *) exit "$status" ;; esac
 }
 
 # Gateway:TrustedProxyNetworks ve Content:TrustedGatewayNetworks değerlerini canlı cluster'ın pod ağından türetir
@@ -296,10 +305,12 @@ derive_network_config() {
   dir="$(umask 077; mktemp -d)"
   kubectl get nodes -o json > "$dir/nodes.json"
   kubectl get pods -n kube-system -o json > "$dir/pods.json"
-  kubectl get deployment -n kube-system -l app.kubernetes.io/name=traefik -o json > "$dir/traefik.json"
+  kubectl get deployment,daemonset -n kube-system -l app.kubernetes.io/name=traefik -o json > "$dir/traefik.json"
+  kubectl get deployment,daemonset -n kube-system -o json > "$dir/workloads.json"
   echo "Güvenilir ağlar (pod CIDR) türetiliyor..."
   python3 scripts/derive-network-config.py --env "$environment" --nodes "$dir/nodes.json" \
     --kube-system-pods "$dir/pods.json" --traefik "$dir/traefik.json" \
+    --kube-system-workloads "$dir/workloads.json" \
     --setup-file "K8S/overlays/$environment/.env.setup" --output "$output" ${3:+"$3"} || status=$?
   rm -rf "$dir"
   [ "$status" = 0 ] || exit "$status"
@@ -336,6 +347,7 @@ readiness_check() {
     cp "$file" "$tmp/$file"
   done
   cp "K8S/overlays/$environment/.env.config" "K8S/overlays/$environment/.env.setup" "$tmp/K8S/overlays/$environment/"
+  ensure_client_ip_preserved check
   derive_network_config "$environment" "$tmp/.env.network"
   python3 scripts/prepare-k8s-env.py "$tmp" "$environment"
   python3 scripts/preflight-k8s-config.py --overlay "$tmp/K8S/overlays/$environment" --mode deploy \

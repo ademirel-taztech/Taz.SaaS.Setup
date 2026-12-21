@@ -193,6 +193,8 @@ elif a[:3] == ['get', 'deployment', '-A']:
     print('deployment.apps/traefik')  # Traefik already runs
 elif a[:2] == ['get', 'nodes'] and a[-2:] == ['-o', 'json']:
     print('{"items": [{"spec": {"podCIDRs": ["10.42.0.0/24"]}}]}')  # one node: pod network the Gateway/Content trust lists are derived from
+elif a[:2] == ['get', 'deployment,daemonset'] and a[-2:] == ['-o', 'json']:
+    print('{"items": [{"kind": "Deployment", "metadata": {"name": "traefik", "namespace": "kube-system", "labels": {"app.kubernetes.io/name": "traefik"}}, "spec": {"template": {"spec": {"containers": [{"image": "traefik:v3", "args": ["--entryPoints.web.address=:8000"]}]}}}}]}')  # Traefik runs without a forwardedHeaders override: verified safe
 elif a[:1] == ['get'] and a[-2:] == ['-o', 'json']:
     print('{"items": []}')  # kube-system pods / Traefik deployment: nothing observed
 elif a == ['config', 'current-context']:
