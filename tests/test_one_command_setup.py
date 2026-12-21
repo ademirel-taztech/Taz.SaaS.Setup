@@ -118,6 +118,10 @@ class DeriveNetworkConfigTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, True)
 
     def derive(self, nodes, pods=None, deployment=None, setup=None, env=None, extra=()):
+        # Harness only (SEC-S5-2): an absent Traefik document is now "not verified" and stops the run, so a test that is not about the Traefik
+        # guard supplies a Traefik Deployment without any forwardedHeaders override (tests/test_traefik_guards.py covers the unverified paths).
+        if deployment is None:
+            deployment = traefik("--entryPoints.web.address=:8000")
         files = {"nodes": nodes, "pods": pods, "tr": deployment}
         for name, value in files.items():
             if value is not None:
