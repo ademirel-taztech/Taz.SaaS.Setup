@@ -109,3 +109,54 @@ class AgentPepperWiringTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+RETIRED_PROD = (GOOD_PROD
+                .replace("JwtSettings__Legacy__AcceptFamilyTokens=true", "JwtSettings__Legacy__AcceptFamilyTokens=false")
+                .replace("JwtSettings__Families__Mint=false", "JwtSettings__Families__Mint=true")
+                .replace("JwtSettings__Verify__Mode=Hs256Only", "JwtSettings__Verify__Mode=AsymmetricOnly")
+                .replace("JwtSettings__Issue__Algorithm=HS256", "JwtSettings__Issue__Algorithm=ES256"))
+
+
+class RetiredLegacySecretTests(unittest.TestCase):
+    """TAA-404 (SEC-L7): the legacy HS256 secret is optional exactly in the retired end state (AsymmetricOnly + AcceptFamilyTokens=false + Mint=true)."""
+
+    NAMES = ["JWTSETTINGS__SECRET", "JWTSETTINGS__GUESTSECRET", "JWTSETTINGS__CHANNELSECRET", "JWTSETTINGS__INTERNALSECRET", "CHANNELLINK__CODEPEPPER"]
+
+    def deploy(self, config, drop=(), override=None):
+        d = overlay_with(config)
+        sync = Path(tempfile.mkdtemp()) / ".env.vault.sync"
+        lines = [f"{n}={i}" + "a" * 40 for i, n in enumerate(self.NAMES) if n not in drop]
+        for k, v in (override or {}).items():
+            lines = [line for line in lines if not line.startswith(k + "=")] + [f"{k}={v}"]
+        sync.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return run("--overlay", d, "--vault-template", VAULT_TEMPLATE, "--mode", "deploy", "--vault-sync-file", sync)
+
+    def test_retired_end_state_deploys_without_the_legacy_secret(self):
+        code, out = self.deploy(RETIRED_PROD, drop=("JWTSETTINGS__SECRET",))
+        self.assertEqual(code, 0, out)
+        self.assertIn("retired", out)
+
+    def test_retired_end_state_with_the_legacy_secret_still_present_is_still_validated(self):
+        code, out = self.deploy(RETIRED_PROD, override={"JWTSETTINGS__SECRET": "short"})
+        self.assertEqual(code, 1, out)
+        code, out = self.deploy(RETIRED_PROD, override={"JWTSETTINGS__SECRET": "1" + "a" * 40})   # equals the guest secret
+        self.assertEqual(code, 1, out)
+        self.assertIn("pairwise distinct", out)
+
+    def test_the_other_secrets_stay_required_in_the_retired_end_state(self):
+        for name in ("JWTSETTINGS__GUESTSECRET", "JWTSETTINGS__CHANNELSECRET", "JWTSETTINGS__INTERNALSECRET", "CHANNELLINK__CODEPEPPER"):
+            code, out = self.deploy(RETIRED_PROD, drop=("JWTSETTINGS__SECRET", name))
+            self.assertEqual(code, 1, f"{name}: {out}")
+
+    def test_every_non_retired_state_still_requires_the_legacy_secret(self):
+        partial = {
+            "Dual": RETIRED_PROD.replace("AsymmetricOnly", "Dual"),
+            "family tokens still accepted": RETIRED_PROD.replace("AcceptFamilyTokens=false", "AcceptFamilyTokens=true"),
+            "family minting off": RETIRED_PROD.replace("Families__Mint=true", "Families__Mint=false"),
+            "Hs256Only": GOOD_PROD,
+        }
+        for label, config in partial.items():
+            code, out = self.deploy(config, drop=("JWTSETTINGS__SECRET",))
+            self.assertEqual(code, 1, f"{label}: {out}")
+            self.assertIn("JWTSETTINGS__SECRET", out)
