@@ -7,7 +7,7 @@
 # Network: taz-saas-internal — infra compose tarafından oluşturulur (external)
 #
 # Image tag kontrolü:
-#   IMAGE_TAG=latest         → Gitea Registry'den prod imajı (varsayılan)
+#   IMAGE_TAG=latest         → GHCR (ghcr.io)'den prod imajı (varsayılan)
 #   IMAGE_TAG=local          → local docker daemon'daki dev imajı
 #
 # Kullanım (prod):
