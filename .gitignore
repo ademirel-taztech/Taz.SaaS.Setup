@@ -6,6 +6,7 @@
 !K8S/overlays/**/
 !K8S/overlays/**/.env.config
 !K8S/overlays/**/.env.secrets.example
+!K8S/overlays/**/.env.setup
 
 # Generated Kubernetes secrets and sync configuration
 *.secrets.env

@@ -191,6 +191,10 @@ if a and a[0] == 'kustomize':
     print((root / 'rendered.yaml').read_text())
 elif a[:3] == ['get', 'deployment', '-A']:
     print('deployment.apps/traefik')  # Traefik already runs
+elif a[:2] == ['get', 'nodes'] and a[-2:] == ['-o', 'json']:
+    print('{"items": [{"spec": {"podCIDRs": ["10.42.0.0/24"]}}]}')  # one node: pod network the Gateway/Content trust lists are derived from
+elif a[:1] == ['get'] and a[-2:] == ['-o', 'json']:
+    print('{"items": []}')  # kube-system pods / Traefik deployment: nothing observed
 elif a == ['config', 'current-context']:
     print('test-context')
 elif a and a[0] == 'ps':

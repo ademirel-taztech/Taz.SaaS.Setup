@@ -22,7 +22,7 @@ select_runtime() {
     kubectl cluster-info >/dev/null
     echo "Kubernetes context: $(kubectl config current-context)"
   fi
-  if [ "${ACTION:-}" = up ]; then
+  if [ "${ACTION:-}" = up ] || [ "${ACTION:-}" = check ]; then
     configure_env auto
   fi
 }
@@ -269,6 +269,80 @@ ensure_local_dns() {
   echo "CoreDNS: $domain ve *.$domain → $ip"
 }
 
+# Gateway, ziyaretçi adresini yalnızca Traefik'in yazdığı X-Forwarded-For'dan alır. Traefik Service'i LoadBalancer/NodePort ise
+# (k3s ServiceLB) `externalTrafficPolicy: Local` olmadan kaynak adres node adresine çevrilir ve herkes tek limiter kovasına düşer.
+# Helm kurulumunda (ClusterIP + hostPort) adres zaten korunur; bu durumda bir şey yapılmaz. Idempotent.
+ensure_client_ip_preserved() {
+  local type policy
+  type="$(kubectl get service traefik -n kube-system -o jsonpath='{.spec.type}' 2>/dev/null || true)"
+  case "$type" in
+    LoadBalancer|NodePort)
+      policy="$(kubectl get service traefik -n kube-system -o jsonpath='{.spec.externalTrafficPolicy}')"
+      if [ "$policy" != Local ]; then
+        kubectl patch service traefik -n kube-system --type merge -p '{"spec":{"externalTrafficPolicy":"Local"}}' >/dev/null
+        echo "Traefik Service externalTrafficPolicy: $policy → Local (ziyaretçi IP'si korunur)."
+      fi
+      ;;
+    "") echo "UYARI: kube-system/traefik Service'i bulunamadı; ziyaretçi IP'sinin korunduğunu elle doğrulayın." ;;
+    *) ;;
+  esac
+}
+
+# Gateway:TrustedProxyNetworks ve Content:TrustedGatewayNetworks değerlerini canlı cluster'ın pod ağından türetir
+# (scripts/derive-network-config.py) ve .env.network dosyasına yazar. Türetilemezse veya Traefik sahte
+# X-Forwarded-For'a güveniyorsa açıklayıcı hata ile durur. $3 = --check-only (dosya yazmaz).
+derive_network_config() {
+  local environment="$1" output="${2:-.env.network}" dir status=0
+  dir="$(umask 077; mktemp -d)"
+  kubectl get nodes -o json > "$dir/nodes.json"
+  kubectl get pods -n kube-system -o json > "$dir/pods.json"
+  kubectl get deployment -n kube-system -l app.kubernetes.io/name=traefik -o json > "$dir/traefik.json"
+  echo "Güvenilir ağlar (pod CIDR) türetiliyor..."
+  python3 scripts/derive-network-config.py --env "$environment" --nodes "$dir/nodes.json" \
+    --kube-system-pods "$dir/pods.json" --traefik "$dir/traefik.json" \
+    --setup-file "K8S/overlays/$environment/.env.setup" --output "$output" ${3:+"$3"} || status=$?
+  rm -rf "$dir"
+  [ "$status" = 0 ] || exit "$status"
+}
+
+# Bir workload Ready olmazsa neden aranacağını söyler ve kurulumu durdurur.
+rollout_failure_hint() {
+  local namespace="$1" workload="$2"
+  echo "HATA: $workload $namespace içinde hazır olmadı." >&2
+  kubectl get pods -n "$namespace" -o wide 2>&1 | grep -v ' Running ' >&2 || true
+  case "$workload" in
+    statefulset/redis)
+      echo "  Redis podu ClamAV'yi de taşır; imza indirilemiyorsa (database.clamav.net'e HTTPS çıkışı gerekir) pod hazır olmaz:" >&2
+      echo "  kubectl -n $namespace logs redis-0 -c clamav --tail=50" >&2 ;;
+  esac
+  echo "  ImagePullBackOff görüyorsanız: image'lar ghcr.io/ademirel-taztech/<ad>:latest olarak GHCR'a push edilmiş" >&2
+  echo "  ve ghcr-registry secret'ı geçerli olmalı (GH_USER/GH_TOKEN ile setup.sh'ı tekrar çalıştırın)." >&2
+  exit 1
+}
+
+# ./setup.sh check <k3s|k8s>: `up`'ın cluster'ı değiştirmeden önce yaptığı her şeyi çalıştırır (env dosyaları, ağ türetme,
+# Traefik güvenlik kontrolü, birleşik config + zorunlu anahtar ve secret preflight'ı) ama cluster'a hiçbir şey uygulamaz.
+# Gizli dosyalar özel bir geçici dizinde birleştirilir ve çıkışta silinir.
+readiness_check() {
+  local environment="${DEPLOY_ENV:-prod}" tmp file
+  case "$environment" in dev|prod) ;; *) echo "DEPLOY_ENV dev veya prod olmalı" >&2; exit 1 ;; esac
+  case "$ENGINE" in k3s|k8s) ;; *) echo "check yalnızca k3s/k8s için" >&2; exit 1 ;; esac
+  tmp="$(umask 077; mktemp -d)"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" EXIT
+  mkdir -p "$tmp/K8S/overlays/$environment"
+  for file in .env .env.infra .env.services .env.web .env.vault.sync; do
+    [ -f "$file" ] || { echo "Eksik dosya: $PWD/$file" >&2; exit 1; }
+    cp "$file" "$tmp/$file"
+  done
+  cp "K8S/overlays/$environment/.env.config" "K8S/overlays/$environment/.env.setup" "$tmp/K8S/overlays/$environment/"
+  derive_network_config "$environment" "$tmp/.env.network"
+  python3 scripts/prepare-k8s-env.py "$tmp" "$environment"
+  python3 scripts/preflight-k8s-config.py --overlay "$tmp/K8S/overlays/$environment" --mode deploy \
+    --vault-template env-templates/env.vault.sync.template --vault-sync-file "$tmp/.env.vault.sync"
+  echo "check başarılı: cluster'a hiçbir şey uygulanmadı."
+}
+
 # StatefulSet controller'ı Ready olmayan bir pod'u yeni revizyonla değiştirmez
 # (OrderedReady/RollingUpdate): eski şablonla crash-loop'taki pod (ör. 1 sn probe
 # timeout'lu rabbitmq-0) sonsuza dek eski revizyonda kalır, rollout status takılır.
@@ -326,8 +400,10 @@ run_kubernetes_stage() {
   case "$ACTION" in up|down|pull|ps|logs) ;; *) echo "Bilinmeyen aksiyon: $ACTION" >&2; exit 1 ;; esac
   if [ "$ACTION" = up ]; then
     ensure_traefik
+    ensure_client_ip_preserved
     ensure_selfsigned_tls
     ensure_local_dns
+    derive_network_config "$environment"
     DEPLOY_ENV="$environment" bash K3S/scripts/02-sync-env.sh
     label_data_node
     if [ "$stage" = 2 ]; then
@@ -390,7 +466,8 @@ run_kubernetes_stage() {
           deferred+=("$namespace $workload")
           continue
         fi
-        kubectl rollout status "$workload" -n "$namespace" --timeout="${ROLLOUT_TIMEOUT:-1800s}"
+        kubectl rollout status "$workload" -n "$namespace" --timeout="${ROLLOUT_TIMEOUT:-1800s}" \
+          || rollout_failure_hint "$namespace" "$workload"
       done < "$stage_dir/workloads"
       report_model_workloads ${deferred[@]+"${deferred[@]}"}
       ;;

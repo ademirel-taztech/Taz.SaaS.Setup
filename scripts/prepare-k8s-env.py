@@ -30,6 +30,20 @@ def prepare(root, environment):
     config = {**read_env(root / ".env"), **read_env(root / ".env.web"),
               **read_env(overlay / ".env.config")}
     config = {key: value for key, value in config.items() if not key.startswith("VAULT__SYNCKEYS__")}
+    # Highest-precedence layers, applied in this order (only non-blank values; an indexed list such as
+    # GATEWAY__TRUSTEDPROXYNETWORKS__0..n is replaced as a whole, never merged with a stale entry):
+    #   overlay/.env.setup  tracked, human-decided defaults and pins for the keys the code refuses to default
+    #   root/.env.network   script-owned (scripts/derive-network-config.py), rewritten on every setup.sh run
+    # They win over overlay/.env.config because prepare() writes the merged result back into that file: without a
+    # layer on top, the value of the first run would silently override every later change.
+    for layer in (overlay / ".env.setup", root / ".env.network"):
+        if not layer.is_file():
+            continue
+        values = {key: value for key, value in read_env(layer).items() if value != ""}
+        for prefix in {re.sub(r"__\d+$", "", key) for key in values if re.search(r"__\d+$", key)}:
+            for key in [k for k in config if re.fullmatch(re.escape(prefix) + r"__\d+", k)]:
+                del config[key]
+        config.update(values)
     runtime = "Production" if environment == "prod" else "Development"
     bootstrap = dict(ASPNETCORE_ENVIRONMENT=runtime, DOTNET_ENVIRONMENT=runtime,
                      VAULT_DEFAULT_ENV=environment, VAULT__ENVIRONMENT=environment,

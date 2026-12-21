@@ -32,3 +32,8 @@ DEV_/PROD_ önekleri Vault filtre sözleşmesine göre normalize edilir.
 registry Secret'larından önce uygulanır. DEPLOY_ENV varsayılanı prod'dur.
 
 Trafik politikası notu: Gateway'in gördüğü ziyaretçi adresi Traefik Service'inde `externalTrafficPolicy: Local` olmasına bağlıdır (`K8S/scripts/vps-setup.sh`); doğrulama adımı README bölüm 6'dadır.
+
+Katman sırası (`scripts/prepare-k8s-env.py`, sonraki katman öncekini ezer): `.env` → `.env.web` → `overlays/<env>/.env.config` →
+`overlays/<env>/.env.setup` (izlenen, insan kararı varsayılanlar: retention günleri, ChannelLink modu; yalnızca dolu satırlar) →
+`.env.network` (script üretimi, gitignore'lu: `Gateway__TrustedProxyNetworks__*`, `Content__TrustedGatewayNetworks__*`, pod CIDR'den türetilir).
+Birleşik sonuç `overlays/<env>/.env.config` dosyasına geri yazılır; bu yüzden sunucudaki bu dosya her çalıştırmada değişir (bkz. runbook, `git pull` notu).

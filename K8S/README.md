@@ -315,22 +315,33 @@ initContainer'lar sayesinde K8s boot sırası otomatik yönetilir:
 ```
 
 
-### Pentest devir (Wave B) — dağıtım sırası ve insan sahipli değerler
+### Pentest devir (Wave B) — dağıtım sırası ve değerler (`./setup.sh` hepsini kendisi yapar)
 
-Bu bölüm kod değil, çalıştırma notudur; değerleri insan sağlar (H-4/H-5/H-9).
+Önkoşul yalnızca iki insan adımıdır: image'ları `ghcr.io/ademirel-taztech/<ad>:latest` olarak GHCR'a push etmek ve `./setup.sh` çalıştırmak
+(ilk kurulumda GHCR kullanıcı/token sorulur). Aşağıdakiler setup.sh tarafından otomatik yapılır:
 
-1. **ClamAV önce.** `base/backend/clamav.yaml` (digest'e sabitli `clamav/clamav`, yalnızca amd64) Ready olmadan **Content imajı
-   yayınlanmaz**: yeni Content CV yüklemelerinde taramayı zorunlu tutar ve tarayıcıya ulaşamazsa 503 döner (fail closed).
-   İlk açılış imza veritabanını indirir (~80 sn, ~1 GiB RAM; dışarı HTTPS gerekir). Servis yalnızca ClusterIP'dir ve
-   NetworkPolicy ile sadece `app: content` pod'larından 3310'a izin verir.
-2. **Boş bırakılan zorunlu anahtarlar** (`overlays/*/.env.config`): `Gateway__TrustedProxyNetworks__0`,
-   `Content__TrustedGatewayNetworks__0`, `Careers__QuarantineRetentionDays`, `ChannelLink__VerificationCode__Mode`,
-   `ChannelLink__TokenRetentionDays` ve secret `CHANNELLINK__CODEPEPPER`. Production'da boş değerle ilgili servis
-   **başlamaz** (bilerek; kodda varsayılan yok). Gateway'de boş/geçersiz/aşırı geniş (IPv4 /8, IPv6 /32'den geniş) CIDR başlangıçta hata verir.
-3. **Traefik `externalTrafficPolicy: Local`** `scripts/vps-setup.sh` içinde zaten vardır; ekleme değil **doğrulama** adımıdır
-   (`kubectl -n kube-system get svc traefik -o jsonpath='{.spec.externalTrafficPolicy}'` çıktısı `Local` olmalı). Aksi halde
-   ziyaretçi adresi yerine node adresi görünür ve IP bazlı limitler herkesi tek kova sayar.
-4. **ChannelLink**: Agent ve Connector birlikte yayınlanana kadar `ChannelLink__VerificationCode__Mode=Off`, sonra `Required`.
+1. **ClamAV önce, Redis ile aynı pod'da.** ClamAV (digest'e sabitli `clamav/clamav`, yalnızca amd64) `base/infra/redis.yaml` içinde
+   `redis` StatefulSet'inin ikinci container'ıdır (`taz-infra`, Service `clamav.taz-infra.svc.cluster.local:3310`). Infra aşaması (1) pod Ready
+   olmadan bitmez; Content'i yayınlayan backend aşaması (2) ondan sonra gelir ve Content ayrıca `wait-clamav` initContainer'ı ile en fazla 5 dk
+   ClamAV'yi bekler. ClamAV Ready olmadan Content CV yüklemelerinde 503 döner (fail closed). İlk açılış imza veritabanını indirir
+   (~80 sn, ~1 GiB RAM; `database.clamav.net`'e HTTPS çıkışı gerekir), freshclam sürekli güncelleme yapar; imza DB'si emptyDir'dedir
+   (mevcut StatefulSet'e volumeClaimTemplate eklenemez) ve pod yeniden başlayınca yeniden iner. Redis Service'i `publishNotReadyAddresses` kullanır:
+   ClamAV yüklenirken/çökerken Redis erişilebilir kalır. NetworkPolicy `redis-pod-ingress`: 6379 eskisi gibi herkese açık, 3310 yalnızca
+   `taz-prod` içindeki `app: content` pod'larına.
+2. **Zorunlu anahtarlar.** `Gateway__TrustedProxyNetworks__0` ve `Content__TrustedGatewayNetworks__0` her çalıştırmada canlı cluster'ın **pod ağından**
+   türetilir (`scripts/derive-network-config.py` → `.env.network`); node, Service ve host adresleri asla eklenmez, `TAZ_TRUSTED_PROXY_CIDRS` /
+   `TAZ_TRUSTED_GATEWAY_CIDRS` veya `overlays/<env>/.env.setup` ile sabitlenebilir. `Careers__QuarantineRetentionDays=7`,
+   `ChannelLink__TokenRetentionDays=7`, `ChannelLink__VerificationCode__Mode=Required` `overlays/<env>/.env.setup` içindedir (değiştirmek için orayı
+   düzenleyip setup.sh'ı tekrar çalıştırın). Üç JWT aile secret'ı ve `CHANNELLINK__CODEPEPPER` `scripts/configure-env.py` ile bir kez üretilir,
+   sonraki çalıştırmalarda değişmez. `.env.config` içindeki boş CIDR satırları bilerek boştur (setup.sh doldurur).
+3. **Traefik.** setup.sh, Traefik Service'i LoadBalancer/NodePort ise `externalTrafficPolicy: Local` olmasını sağlar (`vps-setup.sh` zaten
+   yazar; bu doğrulama + yama). Traefik `forwardedHeaders.insecure` veya `trustedIPs=0.0.0.0/0` ile başlatılmışsa setup.sh durur: aksi halde
+   istemcinin gönderdiği sahte `X-Forwarded-For` güvenilir sayılırdı.
+4. **Ön kontrol.** Her `up`, hiçbir şey uygulanmadan önce `scripts/preflight-k8s-config.py --mode deploy` çalıştırır (boş/geçersiz anahtar veya
+   kısa/aynı JWT secret'ı adıyla durdurur, değer yazdırmaz); `check` aksiyonu aynısını cluster'a dokunmadan çalıştırır:
+   `./setup.sh check k3s`. PostgreSQL >= 11 ve eklentiler Stage 2'de `check-postgres.py` ile doğrulanır.
+5. **ChannelLink.** `Required` varsayılandır çünkü setup.sh Agent, Connector ve frontend'leri aynı çalıştırmada yayınlar; acil durumda `.env.setup`
+   içinde `Off` yapıp setup.sh'ı tekrar çalıştırın.
 
 ---
 
