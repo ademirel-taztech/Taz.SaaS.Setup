@@ -753,7 +753,8 @@ class StartupStormTests(unittest.TestCase):
             content = path.read_text()
             # HTTP liveness can fail while the service is still starting; the connector worker's
             # process-alive (exec pgrep) liveness cannot, so it needs no startup window.
-            http_liveness = content.count("livenessProbe:\n            httpGet:")
+            # A TCP liveness (clamav, pentest-carryover TAA-224) fails while clamd loads its signature DB just like HTTP does.
+            http_liveness = content.count("livenessProbe:\n            httpGet:") + content.count("livenessProbe:\n            tcpSocket:")
             self.assertEqual(http_liveness, content.count("startupProbe:"), path.name)
 
     def test_gateway_probes_do_not_depend_on_downstream_services(self):

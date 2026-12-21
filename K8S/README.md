@@ -314,6 +314,24 @@ initContainer'lar sayesinde K8s boot sırası otomatik yönetilir:
    [paralel] fe-web + fe-app + fe-admin + fe-landing + fe-widget + fe-docs
 ```
 
+
+### Pentest devir (Wave B) — dağıtım sırası ve insan sahipli değerler
+
+Bu bölüm kod değil, çalıştırma notudur; değerleri insan sağlar (H-4/H-5/H-9).
+
+1. **ClamAV önce.** `base/backend/clamav.yaml` (digest'e sabitli `clamav/clamav`, yalnızca amd64) Ready olmadan **Content imajı
+   yayınlanmaz**: yeni Content CV yüklemelerinde taramayı zorunlu tutar ve tarayıcıya ulaşamazsa 503 döner (fail closed).
+   İlk açılış imza veritabanını indirir (~80 sn, ~1 GiB RAM; dışarı HTTPS gerekir). Servis yalnızca ClusterIP'dir ve
+   NetworkPolicy ile sadece `app: content` pod'larından 3310'a izin verir.
+2. **Boş bırakılan zorunlu anahtarlar** (`overlays/*/.env.config`): `Gateway__TrustedProxyNetworks__0`,
+   `Content__TrustedGatewayNetworks__0`, `Careers__QuarantineRetentionDays`, `ChannelLink__VerificationCode__Mode`,
+   `ChannelLink__TokenRetentionDays` ve secret `CHANNELLINK__CODEPEPPER`. Production'da boş değerle ilgili servis
+   **başlamaz** (bilerek; kodda varsayılan yok). Gateway'de boş/geçersiz/aşırı geniş (IPv4 /8, IPv6 /32'den geniş) CIDR başlangıçta hata verir.
+3. **Traefik `externalTrafficPolicy: Local`** `scripts/vps-setup.sh` içinde zaten vardır; ekleme değil **doğrulama** adımıdır
+   (`kubectl -n kube-system get svc traefik -o jsonpath='{.spec.externalTrafficPolicy}'` çıktısı `Local` olmalı). Aksi halde
+   ziyaretçi adresi yerine node adresi görünür ve IP bazlı limitler herkesi tek kova sayar.
+4. **ChannelLink**: Agent ve Connector birlikte yayınlanana kadar `ChannelLink__VerificationCode__Mode=Off`, sonra `Required`.
+
 ---
 
 ## 7. Sorun Giderme

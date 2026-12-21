@@ -51,6 +51,13 @@ spec:
               value: "http://+:5010"
             - name: VAULT_SERVICE_URL
               value: "http://vault.taz-infra.svc.cluster.local:5001"
+            # pentest-carryover TAA-203/304: HMAC pepper of the channel-link verification code. Required (no optional:true): the pod will not
+            # start until the secret key exists. Value is human-provisioned (H-9) and never lives in a ConfigMap.
+            - name: ChannelLink__CodePepper
+              valueFrom:
+                secretKeyRef:
+                  name: backend-secret
+                  key: CHANNELLINK__CODEPEPPER
           envFrom:
             - configMapRef:
                 name: backend-config
