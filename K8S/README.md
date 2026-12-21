@@ -251,18 +251,8 @@ infra/k8s/
 │   ├── vps-setup.sh               # K3s + Traefik kurulumu
 │   ├── install.sh                 # İlk kurulum
 │   └── update.sh                  # Güncelleme
-└── gitea-workflows/               # STALE/NON-CANONICAL — bkz. not aşağıda, çalışan değil
-    ├── backend-deploy.yml
-    └── frontend-deploy.yml
 ```
 
-**CI/CD dosya konumu notu (düzeltildi 2026-07-24):** GHCR Actions yalnızca repo
-kökündeki `.gitea/workflows/*` altını çalıştırır. Gerçek, aktif backend deploy
-workflow'u `Taz.SaaS.Backend/.gitea/workflows/backend-deploy.yml`'dir (Kustomize +
-`task k8s:*` tabanlı, OPS test gate'i dahil). Yukarıdaki `infra/k8s/gitea-workflows/`
-altındaki kopya eskidir (matrix-per-service build, test gate yok, Taskfile'a hiç
-bağlı değil) ve GHCR tarafından hiçbir zaman tetiklenmez — sadece referans/arşiv
-amaçlı burada duruyor, silinip silinmeyeceği `.taa/backlog.md`'de takip ediliyor.
 
 ---
 
@@ -414,11 +404,7 @@ cat ~/.kube/taz-k3s.yaml | base64 | tr -d '\n'
 ```
 
 ### Workflow tetikleyiciler
-- `main` branch'e push → `Taz.SaaS.Backend/.gitea/workflows/backend-deploy.yml`
-  otomatik tetiklenir (bkz. §4'teki not — `infra/k8s/gitea-workflows/` altındaki
-  kopya değil)
-- Tüm backend servisler paralel build edilir
-- Build bitince tek deploy job
+- Gitea decommission edildi; CI/CD workflow'ları bu repoda tutulmaz. Deploy `task k8s:*` / `scripts/update.sh` ile yapılır.
 
 ---
 
