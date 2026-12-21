@@ -82,6 +82,7 @@ GENERATED = {
     "Workflow__ApprovalTokenSecret": (".env.vault.sync", "hex32"),
     "SURVEYPLATFORM__RESPONDENTPROTECTION": (".env.vault.sync", "hex32"),
     "SURVEYPLATFORM__EMAILHMACKEY": (".env.vault.sync", "hex64"),
+    "CHANNELLINK__CODEPEPPER": (".env.vault.sync", "hex32"),
     "AUDIT__PSEUDONYMISATION__KEYBASE64": (".env.vault.sync", "b64_32"),
 }
 ENCRYPTION_KEYS = ("VAULT__ENCRYPTIONKEY", "AI__ENCRYPTIONKEY", "AUTH__SECRET", "AUDIT__PSEUDONYMISATION__KEYBASE64")
