@@ -1,5 +1,17 @@
 # =============================================================
-# Redis 7 — taz-infra namespace
+# Redis 7 + ClamAV (clamd) — taz-infra namespace, ONE pod (StatefulSet redis)
+#
+# ClamAV (CV malware scanning for Content, pentest-carryover TAA-224, SPEC AC-5.1, spike S-3) runs as a second
+# container of the redis pod so that `./setup.sh` installs it with the rest of the infra stage (stage 1, which
+# finishes before the backend stage 2 that rolls Content out).
+#   * Reachable only through Service `clamav` (ClusterIP, 3310) and only from the content pods (NetworkPolicy below).
+#     No NodePort / LoadBalancer / Ingress.
+#   * Image pinned by digest (index digest of clamav/clamav:1.5.1; amd64 only, the VPS is amd64). Bump deliberately, never `latest`.
+#   * freshclam stays enabled (CLAMAV_NO_FRESHCLAMD=false): first start downloads the signature DB (outbound HTTPS to
+#     database.clamav.net; measured ~82 s to PONG and ~1 GiB resident), then the freshclam daemon keeps it current.
+#     The DB lives in an emptyDir (a volumeClaimTemplate cannot be added to an existing StatefulSet) and is re-downloaded when the pod restarts.
+#   * Pod readiness = redis ready AND clamav ready. The redis Service sets publishNotReadyAddresses so Redis traffic never
+#     waits for (or is cut by) the ClamAV container; a ClamAV crash restarts only that container.
 # =============================================================
 ---
 apiVersion: apps/v1
@@ -56,6 +68,43 @@ spec:
             limits:
               memory: "768Mi"
               cpu: "500m"
+        - name: clamav
+          image: clamav/clamav:1.5.1@sha256:b32e587feae9f156d660704beeec4ee69c79fcf5af092bdc0f2f93892a29b553
+          env:
+            - name: CLAMAV_NO_CLAMD
+              value: "false"
+            - name: CLAMAV_NO_FRESHCLAMD
+              value: "false"
+          ports:
+            - containerPort: 3310
+          volumeMounts:
+            - name: clamav-signatures
+              mountPath: /var/lib/clamav
+          # clamd answers only after the signature DB is loaded; allow up to 10 minutes before liveness applies.
+          startupProbe:
+            tcpSocket:
+              port: 3310
+            periodSeconds: 10
+            failureThreshold: 60
+          livenessProbe:
+            tcpSocket:
+              port: 3310
+            periodSeconds: 20
+            failureThreshold: 3
+          readinessProbe:
+            tcpSocket:
+              port: 3310
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: 1536Mi
+              cpu: "250m"
+            limits:
+              memory: 2Gi
+              cpu: "1"
+      volumes:
+        - name: clamav-signatures
+          emptyDir: {}
   volumeClaimTemplates:
     - metadata:
         name: data
@@ -74,6 +123,53 @@ spec:
   selector:
     app: redis
   clusterIP: None     # Headless — redis.taz-infra.svc.cluster.local
+  # The pod also runs the clamav container: Redis must stay reachable while clamd loads its signatures or restarts.
+  publishNotReadyAddresses: true
   ports:
     - port: 6379
       targetPort: 6379
+---
+# ClamAV endpoint for Content: clamav.taz-infra.svc.cluster.local:3310 (Careers__Malware__ClamAv__Host / __Port).
+# Selects the redis pod; only the clamav container listens on 3310.
+apiVersion: v1
+kind: Service
+metadata:
+  name: clamav
+  namespace: taz-infra
+spec:
+  type: ClusterIP
+  selector:
+    app: redis
+  ports:
+    - name: clamd
+      port: 3310
+      targetPort: 3310
+---
+# The redis pod now has two ports. As soon as any NetworkPolicy selects it, everything it does not allow is dropped,
+# so 6379 is allowed explicitly from every source (exactly the reachability Redis had before) and 3310 only from the
+# content pods of taz-prod (namespaceSelector AND podSelector in one `from` item).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis-pod-ingress
+  namespace: taz-infra
+spec:
+  podSelector:
+    matchLabels:
+      app: redis
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 6379
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: taz-prod
+          podSelector:
+            matchLabels:
+              app: content
+      ports:
+        - protocol: TCP
+          port: 3310

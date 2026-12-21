@@ -19,6 +19,9 @@ EXTENSIONS = {
     "pgcrypto": "workflow",
 }
 PSQL_IMAGE = "postgres:18-alpine"
+# Content migration M-2 (AddCareerApplicationScanStatus) adds `scan_status smallint NOT NULL DEFAULT 0`: before PostgreSQL 11 that
+# rewrites the whole career_applications table under an ACCESS EXCLUSIVE lock; from 11 on it is a metadata-only change.
+MIN_MAJOR = 11
 HOST_ALIASES = ("host.docker.internal", "host.containers.internal")
 CONNECTION_KEY = "CONNECTIONSTRINGS__DEFAULTCONNECTION"
 
@@ -133,10 +136,18 @@ def check(root, runtime, run=subprocess.run):
               "servisler veritabanına bağlanamazsa pod loglarına bakın.")
         return 0
     found, major = parsed
+    if not major:
+        print("UYARI: PostgreSQL sürümü okunamadı; M-2 migration'ı için en az "
+              f"{MIN_MAJOR} gerekir, sürümü elle doğrulayın.")
+    elif int(major) < MIN_MAJOR:
+        print(f"PostgreSQL {major} çok eski: Content migration'ı (career_applications.scan_status, NOT NULL DEFAULT) "
+              f"en az PostgreSQL {MIN_MAJOR} ister (aksi halde tablo yeniden yazılır ve kilitlenir). "
+              "Sunucuyu yükseltin, sonra ./setup.sh komutunu tekrar çalıştırın.", file=sys.stderr)
+        return 1
     if found:
         print(instructions(found, pg, major), file=sys.stderr)
         return 1
-    print("PostgreSQL eklentileri hazır: " + ", ".join(EXTENSIONS) + ".")
+    print(f"PostgreSQL {major or '?'} (>= {MIN_MAJOR}) ve eklentiler hazır: " + ", ".join(EXTENSIONS) + ".")
     return 0
 
 

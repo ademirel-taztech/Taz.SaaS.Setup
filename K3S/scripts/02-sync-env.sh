@@ -7,6 +7,12 @@ REGISTRY="${REGISTRY:-ghcr.io}"
 [ "$REGISTRY" = ghcr.io ] || { echo "REGISTRY=ghcr.io gerekli" >&2; exit 1; }
 
 python3 "$SETUP_ROOT/scripts/prepare-k8s-env.py" "$SETUP_ROOT" "$DEPLOY_ENV"
+
+# Zorunlu anahtarlar (CIDR'ler, retention, ChannelLink modu, JWT aile secret'ları, pepper) birleşik config'te ve .env.vault.sync'te
+# dolu ve geçerli olmalı; değilse hiçbir şey uygulanmadan, eksik anahtarın adıyla durur (değerler yazdırılmaz).
+python3 "$SETUP_ROOT/scripts/preflight-k8s-config.py" --overlay "$SETUP_ROOT/K8S/overlays/$DEPLOY_ENV" --mode deploy \
+  --vault-template "$SETUP_ROOT/env-templates/env.vault.sync.template" --vault-sync-file "$SETUP_ROOT/.env.vault.sync" \
+  || { echo "Ön kontrol başarısız: yukarıdaki FAIL satırlarını giderip ./setup.sh'ı tekrar çalıştırın (cluster'a hiçbir şey uygulanmadı)." >&2; exit 1; }
 kubectl apply -f "$SETUP_ROOT/K8S/base/namespaces.yaml"
 
 registry_secret_missing() {

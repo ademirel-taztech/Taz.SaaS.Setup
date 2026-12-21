@@ -26,6 +26,11 @@ spec:
         - name: wait-vault
           image: busybox:1.36
           command: ["sh", "-c", "until wget -qO- http://vault.taz-infra.svc.cluster.local:5001/health >/dev/null 2>&1; do echo 'Vault bekleniyor...'; sleep 5; done"]
+        # ClamAV (second container of the redis pod, taz-infra) must be Ready before Content serves CV uploads. Bounded wait (5 min):
+        # if clamd is still down afterwards Content starts anyway and rejects CV uploads with 503 (fail closed) instead of blocking every other Content route.
+        - name: wait-clamav
+          image: busybox:1.36
+          command: ["sh", "-c", "i=; until nc -z clamav.taz-infra.svc.cluster.local 3310; do i=${i}x; if [ ${#i} -ge 60 ]; then echo 'UYARI: ClamAV 5 dk icinde hazir olmadi; CV yuklemeleri 503 donecek.'; exit 0; fi; echo 'ClamAV bekleniyor...'; sleep 5; done"]
       containers:
         - name: content
           image: ghcr.io/ademirel-taztech/content:latest
