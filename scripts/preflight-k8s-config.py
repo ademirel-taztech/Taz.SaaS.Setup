@@ -26,6 +26,7 @@ HUMAN, OPS = "human", "ops"
 SECRET_NAMES = ["CHANNELLINK__CODEPEPPER", "JWTSETTINGS__GUESTSECRET", "JWTSETTINGS__CHANNELSECRET", "JWTSETTINGS__INTERNALSECRET"]
 JWT_FAMILY_SECRETS = ["JWTSETTINGS__SECRET", "JWTSETTINGS__GUESTSECRET", "JWTSETTINGS__CHANNELSECRET", "JWTSETTINGS__INTERNALSECRET"]
 PEPPER = "CHANNELLINK__CODEPEPPER"
+LEGACY_SECRET = "JWTSETTINGS__SECRET"
 
 
 def v_cidr(value):
@@ -138,11 +139,25 @@ def check_secret_declarations(names, source, report):
         report.append(("OK", name, f"declared in {source}") if name in names else ("FAIL", name, f"not declared in {source}: the secret would never reach the pods"))
 
 
-def check_secret_values(path, report):
+def legacy_secret_retired(config):
+    """True exactly in the C-c end state in which TazJwtSettings accepts an absent legacy secret (TAA-404 / SEC-L7)."""
+    def flag(key):
+        value = lookup(config, key)
+        return None if value is None else value.lower()
+    return (lookup(config, "JwtSettings__Verify__Mode") == "AsymmetricOnly"
+            and flag("JwtSettings__Legacy__AcceptFamilyTokens") == "false"
+            and flag("JwtSettings__Families__Mint") == "true")
+
+
+def check_secret_values(path, report, config=None):
     values = {k.upper(): v for k, v in read_env(path).items()}
     seen = {}
+    retired = bool(config) and legacy_secret_retired(config)
     for name in JWT_FAMILY_SECRETS + [PEPPER]:
         value = values.get(name, "")
+        if name == LEGACY_SECRET and retired and not value:
+            report.append(("OK", name, "absent: legacy secret retired (AsymmetricOnly, AcceptFamilyTokens=false, Families__Mint=true)"))
+            continue
         if not value or "CHANGE_ME" in value:
             report.append(("FAIL", name, "blank or placeholder in the vault sync file"))
             continue
@@ -184,7 +199,7 @@ def main(argv=None):
     else:
         report.append(("FAIL", "secrets", "no Vault__SyncKeys__N in the overlay and no --vault-template given: cannot prove secret delivery"))
     if args.vault_sync_file:
-        check_secret_values(args.vault_sync_file, report)
+        check_secret_values(args.vault_sync_file, report, config)
     elif args.mode == "deploy":
         report.append(("FAIL", "secrets", "deploy mode needs --vault-sync-file"))
 
