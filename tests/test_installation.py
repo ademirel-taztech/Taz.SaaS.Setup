@@ -305,6 +305,15 @@ class ConfigureEnvTests(unittest.TestCase):
         vault = prep.read_env(self.root / "K8S/overlays/prod/vault.secrets.env")
         self.assertEqual(sync["S3__SECRETKEY"], vault["S3__SECRETKEY"])
 
+    def test_guardrail_tenant_existence_key_mirrors_identity_internal_key(self):
+        for runtime in ("docker", "k8s"):
+            self.run_wizard(runtime)
+            sync = env_values(self.root / ".env.vault.sync")
+            services = env_values(self.root / ".env.services")
+            self.assertTrue(sync["SERVICES__IDENTITY__BASEURL"])
+            self.assertEqual(services["VAULT_INTERNAL_API_KEY"],
+                             sync["SERVICES__GUARDRAIL__TENANTEXISTENCE__INTERNALAPIKEY"])
+
     def test_platform_control_plane_is_wired_for_every_runtime(self):
         expected = {"docker": "http://platform-control-plane:5024",
                     "k8s": "http://platform-control-plane.taz-prod.svc.cluster.local:5024"}
