@@ -30,3 +30,41 @@ Her değişiklik aşağıdaki sırayla yapılır; adım atlanmaz. `main`'e doğr
 8. **Pull** — `git checkout main && git pull --ff-only origin main`; yerel branch silinir: `git branch -d <branch>`.
 
 Commit, push ve merge yalnızca kullanıcının o görev için verdiği izinle yapılır; izin yoksa push'tan önce sorulur.
+
+## Graphify Code Intelligence
+
+- Use Graphify for dependency analysis, impact analysis,
+  caller discovery and cross-module navigation.
+
+- Never read graphify-out/graph.json directly into context.
+- Never regenerate the graph automatically for routine queries.
+
+### Query strategy
+
+- Do not use generic service names as the sole query.
+- First locate relevant source files using rg.
+- Identify concrete class, method, controller, handler,
+  consumer or interface names.
+- Query Graphify using those exact symbols.
+
+### Source priority
+
+- For backend tasks prioritize Taz.SaaS.Backend/src/.
+- For frontend tasks prioritize Taz.SaaS.Frontends/.
+- For deployment tasks prioritize Taz.SaaS.Setup/.
+- Use tests for validation and behavioral evidence.
+- Ignore archived worktrees unless explicitly requested.
+
+### Validation
+
+- Verify every relevant graph result against source code.
+- Reject unrelated frontend matches for backend tasks.
+- Do not assume missing graph results mean missing code.
+- Fall back to direct source inspection when necessary.
+
+### Performance
+
+- Default query budget: 4000 tokens.
+- Increase budget only when relevant relationships are omitted.
+- Avoid repeated identical queries.
+- Prefer a persistent Graphify MCP connection when available.
