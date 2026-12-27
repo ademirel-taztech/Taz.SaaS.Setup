@@ -99,6 +99,32 @@ def lookup(values, key):
     return None
 
 
+def check_widget_files(config, report):
+    """Files in the widget chat need a scanner address. Off or absent is always allowed."""
+    enabled = lookup(config, "WidgetFiles__Enabled") or ""
+    if enabled and v_bool(enabled):
+        report.append(("FAIL", "WidgetFiles__Enabled", v_bool(enabled)))
+        return
+    if enabled.lower() != "true":
+        report.append(("OK", "WidgetFiles__Enabled", "off: visitors cannot send files"))
+        return
+    report.append(("OK", "WidgetFiles__Enabled", "on"))
+    if lookup(config, "WidgetFiles__ClamAv__Host"):
+        report.append(("OK", "WidgetFiles__ClamAv__Host", "set"))
+    else:
+        report.append(("FAIL", "WidgetFiles__ClamAv__Host", "blank or absent while files are on: no file would be accepted without the virus scanner"))
+    port = lookup(config, "WidgetFiles__ClamAv__Port")
+    if port and v_posint(port):
+        report.append(("FAIL", "WidgetFiles__ClamAv__Port", v_posint(port)))
+
+
+def with_vault_values(config, vault):
+    """The settings of widget files as Agent sees them: a filled Vault entry wins over the ConfigMap, an empty one is never synced."""
+    filled = {k: v for k, v in vault.items() if v and k.upper().startswith("WIDGETFILES__")}
+    names = {k.lower() for k in filled}
+    return {**{k: v for k, v in config.items() if k.lower() not in names}, **filled}
+
+
 def check_config(config, env, mode, report):
     development = env == "dev"
     for key, owner, validator, needed_in_dev in RULES:
@@ -124,6 +150,7 @@ def check_config(config, env, mode, report):
             continue
         problem = validator(value)
         report.append(("FAIL", key, problem) if problem else ("OK", key, "set"))
+    check_widget_files(config, report)
 
 
 def sync_names_from_config(config):
@@ -190,7 +217,7 @@ def main(argv=None):
         return 1
     config = read_env(config_file)
     report = []
-    check_config(config, env, args.mode, report)
+    check_config(with_vault_values(config, read_env(args.vault_sync_file)) if args.vault_sync_file else config, env, args.mode, report)
     sync_names = sync_names_from_config(config)
     if sync_names:
         check_secret_declarations(sync_names, "Vault__SyncKeys__N", report)

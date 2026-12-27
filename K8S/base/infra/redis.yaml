@@ -1,10 +1,10 @@
 # =============================================================
 # Redis 7 + ClamAV (clamd) — taz-infra namespace, ONE pod (StatefulSet redis)
 #
-# ClamAV (CV malware scanning for Content, pentest-carryover TAA-224, SPEC AC-5.1, spike S-3) runs as a second
+# ClamAV (CV malware scanning for Content, pentest-carryover TAA-224, SPEC AC-5.1, spike S-3; files of the widget chat for Agent, widget-new-design TAA-099) runs as a second
 # container of the redis pod so that `./setup.sh` installs it with the rest of the infra stage (stage 1, which
 # finishes before the backend stage 2 that rolls Content out).
-#   * Reachable only through Service `clamav` (ClusterIP, 3310) and only from the content pods (NetworkPolicy below).
+#   * Reachable only through Service `clamav` (ClusterIP, 3310) and only from the content and agent pods (NetworkPolicy below).
 #     No NodePort / LoadBalancer / Ingress.
 #   * Image pinned by digest (index digest of clamav/clamav:1.5.1; amd64 only, the VPS is amd64). Bump deliberately, never `latest`.
 #   * freshclam stays enabled (CLAMAV_NO_FRESHCLAMD=false): first start downloads the signature DB (outbound HTTPS to
@@ -129,7 +129,7 @@ spec:
     - port: 6379
       targetPort: 6379
 ---
-# ClamAV endpoint for Content: clamav.taz-infra.svc.cluster.local:3310 (Careers__Malware__ClamAv__Host / __Port).
+# ClamAV endpoint for Content and Agent: clamav.taz-infra.svc.cluster.local:3310 (Careers__Malware__ClamAv__*, WidgetFiles__ClamAv__*).
 # Selects the redis pod; only the clamav container listens on 3310.
 apiVersion: v1
 kind: Service
@@ -147,7 +147,7 @@ spec:
 ---
 # The redis pod now has two ports. As soon as any NetworkPolicy selects it, everything it does not allow is dropped,
 # so 6379 is allowed explicitly from every source (exactly the reachability Redis had before) and 3310 only from the
-# content pods of taz-prod (namespaceSelector AND podSelector in one `from` item).
+# content and agent pods of taz-prod (namespaceSelector AND podSelector in one `from` item each).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -170,6 +170,12 @@ spec:
           podSelector:
             matchLabels:
               app: content
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: taz-prod
+          podSelector:
+            matchLabels:
+              app: agent
       ports:
         - protocol: TCP
           port: 3310
