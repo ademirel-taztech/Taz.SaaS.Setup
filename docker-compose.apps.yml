@@ -271,6 +271,11 @@ services:
       Vault__ServiceUrl: ${VAULT_SERVICE_URL:-http://vault-service:5001}
       Vault__InternalApiKey: ${VAULT_INTERNAL_API_KEY}
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      # Files in the widget chat stay off: this compose has no virus scanner. To use one that already runs on the server, set its address here
+      # and WIDGETFILES__ENABLED=true in .env.vault.sync (a value in Vault wins over these lines).
+      WidgetFiles__Enabled: ${WIDGET_FILES_ENABLED:-false}
+      WidgetFiles__ClamAv__Host: ${WIDGET_FILES_CLAMAV_HOST:-}
+      WidgetFiles__ClamAv__Port: ${WIDGET_FILES_CLAMAV_PORT:-3310}
     healthcheck:
       test: ["CMD-SHELL", "grep -q :1392 /proc/net/tcp /proc/net/tcp6"]
       interval: 30s

@@ -71,7 +71,8 @@ spec:
               memory: "128Mi"
               cpu: "100m"
             limits:
-              memory: "512Mi"
+              # Dosya okuyucular en çok 2 x 512 MB (okuma) + 1 x 256 MB (denetim) = 1280 MB; kalan 768 MB servisin kendisi ve ölçüm arası (100 ms) taşma payı.
+              memory: "2Gi"
               cpu: "500m"
           volumeMounts:
             # DataProtection anahtarları (SavedDbConnection şifrelemesi). Kalıcı olmazsa

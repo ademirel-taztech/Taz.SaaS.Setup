@@ -94,6 +94,8 @@ spec:
       - "--certificatesresolvers.letsencrypt.acme.storage=/data/acme.json"
       - "--certificatesresolvers.letsencrypt.acme.tlschallenge=true"
       - "--log.level=INFO"
+      # A widget file of 5 MB on a slow phone needs longer than the 60 s that Traefik gives a whole request.
+      - "--entryPoints.websecure.transport.respondingTimeouts.readTimeout=180s"
     ports:
       web:
         redirectTo:
@@ -125,6 +127,8 @@ spec:
         externalTrafficPolicy: Local
     additionalArguments:
       - "--log.level=INFO"
+      # A widget file of 5 MB on a slow phone needs longer than the 60 s that Traefik gives a whole request.
+      - "--entryPoints.websecure.transport.respondingTimeouts.readTimeout=180s"
     ports:
       web:
         redirectTo:
@@ -157,6 +161,8 @@ spec:
         externalTrafficPolicy: Local
     additionalArguments:
       - "--log.level=INFO"
+      # A widget file of 5 MB on a slow phone needs longer than the 60 s that Traefik gives a whole request.
+      - "--entryPoints.web.transport.respondingTimeouts.readTimeout=180s"
     ingressRoute:
       dashboard:
         enabled: false

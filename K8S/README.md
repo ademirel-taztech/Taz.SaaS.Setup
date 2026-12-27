@@ -317,7 +317,7 @@ initContainer'lar sayesinde K8s boot sırası otomatik yönetilir:
    (~80 sn, ~1 GiB RAM; `database.clamav.net`'e HTTPS çıkışı gerekir), freshclam sürekli güncelleme yapar; imza DB'si emptyDir'dedir
    (mevcut StatefulSet'e volumeClaimTemplate eklenemez) ve pod yeniden başlayınca yeniden iner. Redis Service'i `publishNotReadyAddresses` kullanır:
    ClamAV yüklenirken/çökerken Redis erişilebilir kalır. NetworkPolicy `redis-pod-ingress`: 6379 eskisi gibi herkese açık, 3310 yalnızca
-   `taz-prod` içindeki `app: content` pod'larına.
+   `taz-prod` içindeki `app: content` ve `app: agent` pod'larına.
 2. **Zorunlu anahtarlar.** `Gateway__TrustedProxyNetworks__0` ve `Content__TrustedGatewayNetworks__0` her çalıştırmada canlı cluster'ın **pod ağından**
    türetilir (`scripts/derive-network-config.py` → `.env.network`); node, Service ve host adresleri asla eklenmez, `TAZ_TRUSTED_PROXY_CIDRS` /
    `TAZ_TRUSTED_GATEWAY_CIDRS` veya `overlays/<env>/.env.setup` ile sabitlenebilir. `Careers__QuarantineRetentionDays=7`,
@@ -343,6 +343,66 @@ initContainer'lar sayesinde K8s boot sırası otomatik yönetilir:
    `./setup.sh check k3s`. PostgreSQL >= 11 ve eklentiler Stage 2'de `check-postgres.py` ile doğrulanır.
 5. **ChannelLink.** `Required` varsayılandır çünkü setup.sh Agent, Connector ve frontend'leri aynı çalıştırmada yayınlar; acil durumda `.env.setup`
    içinde `Off` yapıp setup.sh'ı tekrar çalıştırın.
+
+### Widget sohbetinde dosyalar
+
+Varsayılan olarak **kapalıdır** (`WidgetFiles__Enabled=false`). Vault'taki değer container ortamındaki değeri ezer; bu yüzden anahtar
+`.env.vault.sync` dosyasındadır, `overlays/<env>/.env.config` içindeki satır yalnızca Vault'ta kayıt yoksa geçerlidir.
+
+**Açma**
+1. Bütün servislerin yeni image'ları çalışıyor olmalı (sıra aşağıda).
+2. ClamAV hazır mı: `kubectl -n taz-infra get pod redis-0` çıktısı `2/2` göstermeli.
+3. `.env.vault.sync` içinde `WIDGETFILES__ENABLED=true` yapın. `WIDGETFILES__CLAMAV__HOST` boş kalsın; adres overlay'dedir.
+4. `./setup.sh check k3s`: dosyalar açık ama tarayıcı adresi yoksa burada durur. Ardından `./setup.sh`.
+5. Agent değeri yalnızca açılışta okur: `kubectl -n taz-prod rollout restart deployment/agent`.
+
+**Kapatma:** aynı satırı `false` yapın (silmeyin, boş bırakmayın: boş satır Vault'taki eski değeri silmez), `./setup.sh` çalıştırın, Agent'ı yeniden
+başlatın. Yeni dosya alınmaz; eski dosyalar açılmaya ve silinmeye devam eder.
+
+**Tarayıcı durursa** yükleme reddedilir, sohbet çalışır. Hiçbir dosya taranmadan saklanmaz.
+
+**Depolama.** Şirket başına alan planından gelir: Kullandıkça Öde ve deneme 1 GB, AI Studio Başlangıç 5 GB, Profesyonel 10 GB, Kurumsal 20 GB.
+Planında depolama satırı olmayan şirkete `WidgetFiles__DefaultStorageGb` (1 GB) uygulanır. Nesne deposunda (RustFS) en az, şirketlerin plan
+alanlarının toplamı kadar boş yer ayırın. Örnek: 30 Kullandıkça Öde, 10 Başlangıç, 5 Profesyonel ve 2 Kurumsal şirket = 30 + 50 + 50 + 40 = 170 GB.
+Bilgi bankası ve diğer modüllerin dosyaları bu sayıya dahil değildir.
+
+**İstek boyutu ve süresi.** En büyük dosya 5 MB'dir (5.242.880 bayt); sınırı Gateway ve Agent uygular, Traefik'te boyut sınırı tanımlı değildir.
+Traefik 3 bir isteğin tamamı için varsayılan olarak 60 sn tanır; yavaş telefonda 5 MB buna sığmaz. Bu depodaki kurulum betikleri yeni
+kurulumda 180 sn verir. **Kurulu sunucuda** önce değere bakın:
+
+```bash
+kubectl -n kube-system get deployment traefik -o yaml | grep -i readTimeout
+```
+
+Çıktı yoksa veya değer 180 sn'den azsa sunucudaki `/var/lib/rancher/k3s/server/manifests/traefik-config.yaml` dosyasında `additionalArguments`
+listesine şu satırı **ekleyin** (dosyayı baştan yazmayın, sertifika ayarları aynı listededir):
+
+```yaml
+      - "--entryPoints.websecure.transport.respondingTimeouts.readTimeout=180s"
+```
+
+Traefik Helm ile kurulduysa aynı satır, listedeki mevcut satırlar korunarak chart değerlerine eklenir. Kümenin önünde ayrıca nginx veya CDN varsa
+orada da gövde sınırı en az 5 MB, okuma süresi en az 180 sn olmalıdır.
+
+**K3S.** `K3S/scripts/03-deploy.sh` bu klasördeki (`K8S/`) manifestleri kurar; ClamAV onunla gelir. `K3S/manifests/` ise ClamAV içermez: oradan yapılan
+kurulumda dosyalar kapalı kalır, açmayın.
+
+**Bellek.** Agent sınırı 768 Mi, ToolRegistry sınırı 2 Gi (dosya okuyucular en çok 2 x 512 + 256 = 1280 MB kullanabilir; ölçülen tepe 662 MB).
+
+**Yayın sırası.** Ayarlar ve ağ kuralı → LLMGateway → Identity (Payment'tan önce) → Payment → Conversation → ToolRegistry → GuardRail, Speech,
+Content → Workflow → Agent → Gateway → panel, widget ve diğer ön yüzler → sunucu denemesi → anahtar. ToolRegistry, Agent ve Workflow'dan önce veya onlarla birlikte çıkmalıdır.
+
+| Anahtar | Varsayılan | Okuyan |
+|---|---|---|
+| `WidgetFiles__Enabled`, `WidgetFiles__ClamAv__Host`, `WidgetFiles__ClamAv__Port` | `false`, overlay adresi, `3310` | Agent |
+| `WidgetFiles__DefaultStorageGb` | `1` | Agent |
+| `WidgetFiles__AcceptRestrictedPdf` (yalnız Vault) | `false`; açmayın, tarayıcının böyle bir PDF'in içine baktığı kanıtlanmadı | ToolRegistry |
+| `RateLimiterPolicies__WidgetFileUploadPolicy__*`, `RateLimiterPolicies__WidgetFileReadPolicy__*` | adres başına 40/saat, 120/dakika | Gateway |
+| `SPEECH_FILE_MAX_MB`, `_MAX_SECONDS`, `_SLOTS`, `_QUEUE`, `_QUEUE_WAIT_SECONDS` (yalnız Vault) | 5, 120, 1, 2, 30 | Speech |
+| `TenantChatPurge__DelayDays` | `7` (1-90) | Identity |
+| `TenantChatPurge__Enabled` | `true` | Conversation |
+| `Licensing__PaygUpgradeEnabled` | `false` | Identity |
+| `Invoicing__KdvOnAllPlanCheckouts` | `false` | Payment |
 
 ---
 

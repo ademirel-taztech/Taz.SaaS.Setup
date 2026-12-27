@@ -179,6 +179,8 @@ ensure_traefik() {
     --set ingressClass.isDefaultClass=true
     --set "additionalArguments[0]=--entryPoints.web.http.redirections.entryPoint.to=websecure"
     --set "additionalArguments[1]=--entryPoints.web.http.redirections.entryPoint.scheme=https"
+    # Yavaş bir telefondan 5 MB widget dosyası, Traefik'in tüm istek için tanıdığı 60 sn'ye sığmaz.
+    --set "additionalArguments[2]=--entryPoints.websecure.transport.respondingTimeouts.readTimeout=180s"
   )
   if [ "$(tls_mode)" = letsencrypt ]; then
     # E-posta: TAZ_SETUP_ACME_EMAIL ya da soru (varsayılan admin@<TAZ_BASE_DOMAIN>).
@@ -192,9 +194,9 @@ ensure_traefik() {
     args+=(
       --set persistence.enabled=true
       --set persistence.size=128Mi
-      --set "additionalArguments[2]=--certificatesresolvers.letsencrypt.acme.email=${email}"
-      --set "additionalArguments[3]=--certificatesresolvers.letsencrypt.acme.storage=/data/acme.json"
-      --set "additionalArguments[4]=--certificatesresolvers.letsencrypt.acme.tlschallenge=true"
+      --set "additionalArguments[3]=--certificatesresolvers.letsencrypt.acme.email=${email}"
+      --set "additionalArguments[4]=--certificatesresolvers.letsencrypt.acme.storage=/data/acme.json"
+      --set "additionalArguments[5]=--certificatesresolvers.letsencrypt.acme.tlschallenge=true"
     )
   fi
   local status=0

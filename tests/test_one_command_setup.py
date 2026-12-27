@@ -72,17 +72,18 @@ class RedisPodCarriesClamAvTests(unittest.TestCase):
         self.assertEqual({"app": "redis"}, clam["spec"]["selector"])
         self.assertEqual([3310], [p["port"] for p in clam["spec"]["ports"]])
 
-    def test_network_policy_keeps_redis_open_as_before_and_clamd_to_content_only(self):
+    def test_network_policy_keeps_redis_open_as_before_and_clamd_to_content_and_agent_only(self):
         policy = next(d for d in self.docs if d["kind"] == "NetworkPolicy")
         self.assertEqual({"app": "redis"}, policy["spec"]["podSelector"]["matchLabels"])
         redis_rule, clam_rule = policy["spec"]["ingress"]
         self.assertNotIn("from", redis_rule)   # no `from` = every source, exactly the reachability Redis had without any policy
         self.assertEqual([6379], [p["port"] for p in redis_rule["ports"]])
         self.assertEqual([3310], [p["port"] for p in clam_rule["ports"]])
-        self.assertEqual(1, len(clam_rule["from"]))   # namespace AND pod selector in ONE item
-        source = clam_rule["from"][0]
-        self.assertEqual({"kubernetes.io/metadata.name": "taz-prod"}, source["namespaceSelector"]["matchLabels"])
-        self.assertEqual({"app": "content"}, source["podSelector"]["matchLabels"])
+        # Content (CV upload) and Agent (files of the widget chat), both in taz-prod, nobody else. Compared whole: namespace AND pod selector stay in ONE item,
+        # and a third source, a wider selector or an address block fails.
+        def pods(app):
+            return {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "taz-prod"}}, "podSelector": {"matchLabels": {"app": app}}}
+        self.assertEqual([pods("agent"), pods("content")], sorted(clam_rule["from"], key=str))
 
     def test_content_waits_a_bounded_time_for_clamav_and_overlays_point_at_the_new_service(self):
         content = next(d for d in docs("K8S/base/backend/content.yaml") if d["kind"] == "Deployment")
