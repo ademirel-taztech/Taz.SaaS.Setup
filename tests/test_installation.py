@@ -365,6 +365,33 @@ class ConfigureEnvTests(unittest.TestCase):
             if configure.GENERATED[key][0] == ".env.vault.sync":
                 self.assertEqual(first[key], second[key], key)
 
+    def test_sign_in_with_microsoft_gives_the_site_and_the_service_the_same_two_values(self):
+        """Identity accepts only an ID token for this client id, so it needs no secret and says itself who may sign in."""
+        client, tenant = "7f0c6d0e-2b1f-4e35-9a57-0d5f3a1c9b42", "3f2a6c11-58d4-4b0e-8a63-1d7e90b5c2f4"
+        service = ("EXTERNALAUTH__MICROSOFT__CLIENTID", "EXTERNALAUTH__MICROSOFT__TENANTID")
+        site = ("MICROSOFT_CLIENT_ID", "MICROSOFT_TENANT_ID")
+
+        def values():
+            sync, web = env_values(self.root / ".env.vault.sync"), env_values(self.root / ".env.web")
+            return [sync[key] for key in service], [web[key] for key in site]
+
+        self.run_wizard("docker")
+        self.assertEqual((["", ""], ["", ""]), values(), "off until somebody asks for it")
+        asked = {"TAZ_SETUP_MICROSOFT": "evet", "TAZ_SETUP_MICROSOFT_CLIENT_ID": client}
+        self.run_wizard("docker", answers=asked, mode="reconfigure")
+        self.assertEqual(([client, "organizations"], [client, "organizations"]), values(), "the safe default")
+        self.run_wizard("docker", answers=asked | {"TAZ_SETUP_MICROSOFT_TENANT_ID": tenant}, mode="reconfigure")
+        self.assertEqual(([client, tenant], [client, tenant]), values())
+
+        for name, wrong in (("TENANT_ID", "consumers"), ("TENANT_ID", "ege-gida.onmicrosoft.com"), ("CLIENT_ID", "taz-saas")):
+            with self.subTest(wrong), self.assertRaisesRegex(configure.SetupError, f"TAZ_SETUP_MICROSOFT_{name}"):
+                self.run_wizard("docker", answers=asked | {f"TAZ_SETUP_MICROSOFT_{name}": wrong}, mode="reconfigure")
+        for path in (ROOT / "env-templates").iterdir():
+            self.assertNotRegex(path.read_text(encoding="utf-8"), r"MICROSOFT\w*SECRET", path.name)
+        for environment in ("dev", "prod"):
+            example = env_values(ROOT / "K8S/overlays" / environment / ".env.secrets.example")
+            self.assertTrue(set(service) <= set(example), environment)
+
     def test_non_interactive_missing_values_fail_without_writing(self):
         answers = {k: v for k, v in ANSWERS.items() if k != "TAZ_SETUP_POSTGRES_PASSWORD"}
         with self.assertRaises(configure.SetupError) as raised:

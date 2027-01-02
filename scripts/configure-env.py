@@ -36,6 +36,7 @@ HOST_ALIASES = ("host.docker.internal", "host.containers.internal")
 SECRET_KEY = re.compile(r"(SECRET|PASSWORD|TOKEN|KEY|HMAC|PROTECTION|ACOUNTSID|CONNECTIONSTRINGS)", re.I)
 KEY_LINE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 SAFE_SECRET = re.compile(r"^[^\s'\"#$\\`;]+$")
+MICROSOFT_ID = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
 SAFE_TEXT = re.compile(r"^[^'\"#$\\`\n]*$")
 
 # name in compose, name of the Kubernetes Service, port
@@ -265,6 +266,16 @@ def v_text(value):
     return None if SAFE_TEXT.match(value) else "tırnak, #, $, \\ ve ` kullanılamaz"
 
 
+def v_microsoft_id(value):
+    return None if MICROSOFT_ID.match(value) else "8-4-4-4-12 haneli kimlik olmalı (Entra: Application (client) ID)"
+
+
+def v_microsoft_tenant(value):
+    """The same rule as MicrosoftAuthOptions.Problem() in Identity."""
+    return (None if value in ("organizations", "common") or MICROSOFT_ID.match(value)
+            else "organizations, common veya şirketin tenant kimliği (8-4-4-4-12 hane) olmalı")
+
+
 def v_port(value):
     return None if value.isdigit() and 0 < int(value) < 65536 else "1-65535 arası sayı girin"
 
@@ -492,12 +503,12 @@ class Wizard:
             ("GOOGLE_CLIENT_ID", "Google client ID", sync, "EXTERNALAUTH__GOOGLE__CLIENTID", dict(validate=v_secret)),
             ("GOOGLE_CLIENT_SECRET", "Google client secret", sync, "EXTERNALAUTH__GOOGLE__CLIENTSECRET", s),
         ], google)
-        self.optional("MICROSOFT", "Microsoft ile giriş (OAuth)", [
-            ("MICROSOFT_CLIENT_ID", "Microsoft client ID", sync, "EXTERNALAUTH__MICROSOFT__CLIENTID",
-             dict(validate=v_secret)),
-            ("MICROSOFT_CLIENT_SECRET", "Microsoft client secret", sync, "EXTERNALAUTH__MICROSOFT__CLIENTSECRET", s),
-            ("MICROSOFT_TENANT_ID", "Microsoft tenant ID", sync, "EXTERNALAUTH__MICROSOFT__TENANTID",
-             dict(default="common", validate=v_secret)),
+        self.optional("MICROSOFT", "Microsoft ile giriş (Entra)", [
+            ("MICROSOFT_CLIENT_ID", "Microsoft Entra application (client) ID", sync,
+             "EXTERNALAUTH__MICROSOFT__CLIENTID", dict(validate=v_microsoft_id)),
+            ("MICROSOFT_TENANT_ID", "Kimler girebilir: organizations (bütün şirketler), common (kişisel hesaplar da) "
+             "veya tek şirketin tenant kimliği", sync, "EXTERNALAUTH__MICROSOFT__TENANTID",
+             dict(default="organizations", validate=v_microsoft_tenant)),
         ], microsoft)
         self.optional("SMTP", "E-posta (SMTP)", [
             ("SMTP_HOST", "SMTP host", sync, "EMAILSETTINGS__SMTPHOST", dict(default=f"mail.{self.domain_name}",
